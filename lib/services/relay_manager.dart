@@ -121,6 +121,9 @@ class RelayManager extends ChangeNotifier {
       });
       _agentSub = relay.agentListUpdates.listen((list) {
         _agents = list;
+        // The session-list request sent on hub connect is dropped when the
+        // daemon joins the channel later; ask again once it first answers.
+        if (!_agentsFresh) requestSessionList();
         _agentsFresh = true;
         // Persist so the next launch renders the list instantly.
         unawaited(_cache.upsertAgents(list));

@@ -91,7 +91,6 @@ class _CodeScreenState extends State<CodeScreen> {
     return Scaffold(
       backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: c.surface,
         elevation: 0,
         title: Row(
           children: [
@@ -114,7 +113,7 @@ class _CodeScreenState extends State<CodeScreen> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _openCreateDialog,
         backgroundColor: c.accent,
-        foregroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0A0A17),
         icon: const Icon(Icons.add),
         label: const Text('Session'),
       ),
@@ -376,7 +375,7 @@ class _CreateSessionSheetState extends State<_CreateSessionSheet> {
               onPressed: _saving ? null : _create,
               style: ElevatedButton.styleFrom(
                 backgroundColor: c.accent,
-                foregroundColor: Colors.white,
+                foregroundColor: const Color(0xFF0A0A17),
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
               child: _saving

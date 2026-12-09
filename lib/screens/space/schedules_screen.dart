@@ -186,7 +186,7 @@ class _SchedulesTabState extends State<_SchedulesTab>
           ? FloatingActionButton(
               onPressed: _create,
               backgroundColor: c.accent,
-              foregroundColor: Colors.white,
+              foregroundColor: const Color(0xFF0A0A17),
               child: const Icon(Icons.add),
             )
           : null,

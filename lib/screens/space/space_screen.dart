@@ -1,5 +1,5 @@
 /// Space feature screens, split per feature. This barrel re-exports each
-/// standalone screen so existing importers (e.g. the AppDrawer) keep working.
+/// standalone screen so importers (the Space hub) take one import.
 ///
 /// - notes_screen.dart      → NotesScreen
 /// - calendar_screen.dart   → CalendarScreen (list + month/week grid)

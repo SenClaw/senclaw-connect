@@ -19,6 +19,13 @@ final relayConnectedProvider = Provider<bool>(
   (ref) => ref.watch(relayManagerProvider).connected,
 );
 
+/// True once the SenClaw daemon itself answered on the channel this session
+/// (a live agent list arrived). The hub can be up while no daemon listens,
+/// and then every `/api/*` request times out.
+final daemonReadyProvider = Provider<bool>(
+  (ref) => ref.watch(relayManagerProvider).agentsFresh,
+);
+
 /// Latest agent list cached by the relay manager.
 final relayAgentsProvider = Provider<List<AgentInfo>>(
   (ref) => ref.watch(relayManagerProvider).agents,

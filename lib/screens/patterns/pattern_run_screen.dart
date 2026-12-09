@@ -124,7 +124,6 @@ class _PatternRunScreenState extends State<PatternRunScreen> {
     return Scaffold(
       backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: c.surface,
         elevation: 0,
         title: Text(widget.name, style: TextStyle(color: c.textPrimary)),
         actions: [

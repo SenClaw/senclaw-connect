@@ -572,7 +572,6 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
     return Scaffold(
       backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: c.surface,
         elevation: 0,
         title: Text(tr('Tạo mới', 'New'),
             style: TextStyle(color: c.textPrimary)),

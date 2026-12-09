@@ -137,7 +137,7 @@ class _NotesTabState extends State<_NotesTab>
       floatingActionButton: FloatingActionButton(
         onPressed: () => _edit(),
         backgroundColor: c.accent,
-        foregroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0A0A17),
         child: const Icon(Icons.add),
       ),
       body: Column(
@@ -367,7 +367,7 @@ class _NoteEditorState extends State<_NoteEditor> {
               onPressed: _saving ? null : _save,
               style: ElevatedButton.styleFrom(
                 backgroundColor: c.accent,
-                foregroundColor: Colors.white,
+                foregroundColor: const Color(0xFF0A0A17),
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
               child: _saving

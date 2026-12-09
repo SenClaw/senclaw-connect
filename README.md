@@ -28,23 +28,28 @@ Shares the desktop app's **Ant Design (v5)** token system, adapted for mobile:
 - `lib/theme/app_theme.dart` — `AppTheme.light()` / `AppTheme.dark()`.
 - `lib/theme/theme_mode_provider.dart` — persisted light/dark/system toggle.
 
-The app supports **light and dark** themes (toggle in the *Khác* tab). State is
+The app supports **light and dark** themes (toggle in the *Thêm* tab). State is
 managed with **Riverpod**; the relay transport (`RelayManager` / `RelayService`)
 is exposed to the widget tree via `lib/core/relay_providers.dart`.
 
 ## Surfaces
 
-Bottom nav:
+Bottom tabs (`lib/screens/main_shell.dart`), grouped like the desktop rail:
 
+- **Trang chủ** — "Cần bạn" (open permission / question requests, answerable
+  in place), running or recent sessions, today's calendar.
 - **Chat** — interact with the bound agent (history, tools, permissions, plans,
-  and the **Workbench** button when the agent has built something).
-- **Code** — drive remote coding sessions.
-- **Space** — notes, calendar, schedules, email, apps.
-- **Cowork** — DAG teams: tasks, chat transcript, members, settings.
-- **Khác** — quick dashboard, connection/theme/language controls.
+  and the **Workbench** button when the agent has built something). The ☰
+  button opens the session list. Chat stays mounted across tab switches.
+- **Space** — Apps, Notes, Calendar, Wiki.
+- **Tự động** — Schedules, Workflows, Background tasks, Dispatch.
+- **Thêm** — connection card (re-pair / disconnect), Code sessions, Cowork,
+  Knowledge, Plugins, **Patterns**, **Kits**, **Usage**, then theme, language,
+  notifications and periodic sync.
 
-Drawer: Wiki, Knowledge, Plugins, **Patterns**, **Kits**, **Dispatch**,
-**Usage**, Workflows, Background tasks.
+Hub tabs only mount the selected section (`HubScaffold`,
+`lib/widgets/ui/hub_scaffold.dart`), so a section that polls stops when you
+leave it. Shared components live in `lib/widgets/ui/sc_widgets.dart`.
 
 ### What is read-only, and why
 

@@ -124,7 +124,6 @@ class _SkillHistoryScreenState extends State<SkillHistoryScreen> {
     return Scaffold(
       backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: c.surface,
         title: Text(
           '${tr('Lịch sử', 'History')} · ${widget.name}',
           style: TextStyle(color: c.textPrimary, fontSize: 16),

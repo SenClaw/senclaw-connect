@@ -68,7 +68,6 @@ class _CognitiveScreenState extends State<CognitiveScreen>
     return Scaffold(
       backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: c.surface,
         elevation: 0,
         title: Row(
           children: [
@@ -231,7 +230,7 @@ class _RecallTabState extends State<_RecallTab>
             label: Text(tr('Hỏi', 'Ask')),
             style: ElevatedButton.styleFrom(
               backgroundColor: c.accent,
-              foregroundColor: Colors.white,
+              foregroundColor: const Color(0xFF0A0A17),
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
           ),
@@ -819,7 +818,7 @@ class _AddTabState extends State<_AddTab> with AutomaticKeepAliveClientMixin {
             label: Text(tr('Thêm vào trí nhớ', 'Add to memory')),
             style: ElevatedButton.styleFrom(
               backgroundColor: c.accent,
-              foregroundColor: Colors.white,
+              foregroundColor: const Color(0xFF0A0A17),
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
           ),

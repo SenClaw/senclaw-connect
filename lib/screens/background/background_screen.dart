@@ -6,6 +6,7 @@ import '../../models/background_models.dart';
 import '../../services/background_api.dart';
 import '../../services/language_service.dart';
 import '../../services/relay_manager.dart';
+import '../../widgets/ui/hub_scaffold.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/states.dart';
 
@@ -167,9 +168,8 @@ class _BackgroundScreenState extends State<BackgroundScreen> {
     final c = context.colors;
     return Scaffold(
       backgroundColor: c.bg,
-      appBar: AppBar(
-        backgroundColor: c.surface,
-        elevation: 0,
+      appBar: hubAwareAppBar(
+        context,
         title: Row(
           children: [
             Text(tr('Tác vụ nền', 'Background'),
@@ -223,7 +223,7 @@ class _BackgroundScreenState extends State<BackgroundScreen> {
       floatingActionButton: FloatingActionButton(
         onPressed: () => _showQuickDialog(context),
         backgroundColor: c.accent,
-        foregroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0A0A17),
         child: const Icon(Icons.bolt),
       ),
       body: _buildBody(),
@@ -825,7 +825,6 @@ class _SessionScreenState extends State<_SessionScreen> {
     return Scaffold(
       backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: c.surface,
         elevation: 0,
         title: Text(widget.title,
             maxLines: 1,

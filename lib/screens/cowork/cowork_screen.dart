@@ -47,7 +47,6 @@ class _CoworkScreenState extends State<CoworkScreen>
     return Scaffold(
       backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: c.surface,
         elevation: 0,
         title: Row(
           children: [
@@ -174,7 +173,7 @@ class _TeamsTabState extends State<_TeamsTab>
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _create,
         backgroundColor: c.accent,
-        foregroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0A0A17),
         icon: const Icon(Icons.add),
         label: Text(tr('Đội mới', 'New team')),
       ),
@@ -347,7 +346,7 @@ class _CreateTeamSheetState extends State<_CreateTeamSheet> {
                 onPressed: _saving ? null : _save,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: c.accent,
-                  foregroundColor: Colors.white,
+                  foregroundColor: const Color(0xFF0A0A17),
                   padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
                 child: _saving

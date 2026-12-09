@@ -87,7 +87,6 @@ class _CoworkTeamScreenState extends State<CoworkTeamScreen>
     return Scaffold(
       backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: c.surface,
         elevation: 0,
         title: Text(_team.name,
             style: TextStyle(color: c.textPrimary, fontSize: 16)),
@@ -306,7 +305,7 @@ class _TasksTabState extends State<_TasksTab>
       floatingActionButton: FloatingActionButton(
         onPressed: _create,
         backgroundColor: c.accent,
-        foregroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0A0A17),
         child: const Icon(Icons.add),
       ),
       body: _buildBody(),
@@ -507,7 +506,7 @@ class _MembersTabState extends State<_MembersTab> {
       floatingActionButton: FloatingActionButton(
         onPressed: _addMember,
         backgroundColor: c.accent,
-        foregroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0A0A17),
         child: const Icon(Icons.person_add_alt),
       ),
       body: ListView(
@@ -683,7 +682,7 @@ class _SettingsTabState extends State<_SettingsTab> {
             onPressed: _saving ? null : _save,
             style: ElevatedButton.styleFrom(
               backgroundColor: c.accent,
-              foregroundColor: Colors.white,
+              foregroundColor: const Color(0xFF0A0A17),
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
             child: _saving

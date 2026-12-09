@@ -5,8 +5,8 @@ import '../../models/space_models.dart';
 import '../../services/space_api.dart';
 import '../../services/language_service.dart';
 import '../../services/relay_manager.dart';
+import '../../widgets/ui/hub_scaffold.dart';
 import '../../theme/tokens.dart';
-import '../../widgets/app_drawer.dart';
 import '../../widgets/states.dart';
 
 /// Calendar with two tabs: an event LIST and a month/week GRID where days with
@@ -32,16 +32,8 @@ class _CalendarScreenState extends State<CalendarScreen>
     final c = context.colors;
     return Scaffold(
       backgroundColor: c.bg,
-      drawer: const AppDrawer(),
-      appBar: AppBar(
-        backgroundColor: c.surface,
-        elevation: 0,
-        leading: Builder(
-          builder: (ctx) => IconButton(
-            icon: Icon(Icons.menu, color: c.textSecondary),
-            onPressed: () => Scaffold.of(ctx).openDrawer(),
-          ),
-        ),
+      appBar: hubAwareAppBar(
+        context,
         title: Row(
           children: [
             Text(tr('Lịch', 'Calendar'), style: TextStyle(color: c.textPrimary)),
@@ -189,7 +181,7 @@ class _CalendarGridState extends State<_CalendarGrid>
         heroTag: 'calendar-grid-fab',
         onPressed: _addForSelected,
         backgroundColor: c.accent,
-        foregroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0A0A17),
         child: const Icon(Icons.add),
       ),
       body: Column(
@@ -428,7 +420,7 @@ class _CalendarTabState extends State<_CalendarTab>
         heroTag: 'calendar-list-fab',
         onPressed: _create,
         backgroundColor: c.accent,
-        foregroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0A0A17),
         child: const Icon(Icons.add),
       ),
       body: _buildBody(),
@@ -685,7 +677,7 @@ class _EventEditorState extends State<_EventEditor> {
               onPressed: _saving ? null : _save,
               style: ElevatedButton.styleFrom(
                 backgroundColor: c.accent,
-                foregroundColor: Colors.white,
+                foregroundColor: const Color(0xFF0A0A17),
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
               child: _saving

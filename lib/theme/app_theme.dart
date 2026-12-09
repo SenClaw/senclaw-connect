@@ -74,14 +74,14 @@ class AppTheme {
         fontFamilyFallback: _fontStack,
       ),
       appBarTheme: AppBarTheme(
-        backgroundColor: c.surface,
+        backgroundColor: c.bg,
         foregroundColor: c.textPrimary,
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
         titleTextStyle: TextStyle(
           color: c.textPrimary,
-          fontSize: 16,
+          fontSize: 17,
           fontWeight: FontWeight.w600,
         ),
         iconTheme: IconThemeData(color: c.textSecondary, size: 20),
@@ -91,7 +91,7 @@ class AppTheme {
         elevation: 0,
         shape: RoundedRectangleBorder(
           side: BorderSide(color: c.border),
-          borderRadius: BorderRadius.circular(AppTokens.rLg),
+          borderRadius: BorderRadius.circular(AppTokens.rCard),
         ),
         margin: EdgeInsets.zero,
       ),
@@ -139,23 +139,25 @@ class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: c.accent,
-          foregroundColor: Colors.white,
+          // Dark ink on the light-blue brand fill, as in the desktop kit.
+          foregroundColor: const Color(0xFF0A0A17),
           minimumSize: const Size(0, AppTokens.controlHeight),
           padding: const EdgeInsets.symmetric(horizontal: AppTokens.s16),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppTokens.rMd),
+            borderRadius: BorderRadius.circular(9),
           ),
-          textStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 14),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: c.textPrimary,
           minimumSize: const Size(0, AppTokens.controlHeight),
+          backgroundColor: c.surfaceAlt,
           side: BorderSide(color: c.borderStrong),
           padding: const EdgeInsets.symmetric(horizontal: AppTokens.s16),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppTokens.rMd),
+            borderRadius: BorderRadius.circular(9),
           ),
           textStyle: const TextStyle(fontWeight: FontWeight.w400, fontSize: 14),
         ),

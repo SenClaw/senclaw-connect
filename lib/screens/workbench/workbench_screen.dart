@@ -39,7 +39,6 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
     return Scaffold(
       backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: c.surface,
         elevation: 0,
         title: Text(tr('Sản phẩm', 'Workbench'),
             style: TextStyle(color: c.textPrimary)),
@@ -335,7 +334,6 @@ class _WorkbenchViewerScreenState extends State<WorkbenchViewerScreen> {
     return Scaffold(
       backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: c.surface,
         elevation: 0,
         title: Text(a.title.isEmpty ? a.id : a.title,
             style: TextStyle(color: c.textPrimary, fontSize: 15)),

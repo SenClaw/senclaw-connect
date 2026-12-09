@@ -4,6 +4,7 @@ import '../../models/wiki_models.dart';
 import '../../services/language_service.dart';
 import '../../services/relay_manager.dart';
 import '../../services/wiki_api.dart';
+import '../../widgets/ui/hub_scaffold.dart';
 import '../../theme/tokens.dart';
 import '../../util/format.dart';
 import '../../widgets/markdown_text.dart';
@@ -34,9 +35,8 @@ class _WikiScreenState extends State<WikiScreen>
     final c = context.colors;
     return Scaffold(
       backgroundColor: c.bg,
-      appBar: AppBar(
-        backgroundColor: c.surface,
-        elevation: 0,
+      appBar: hubAwareAppBar(
+        context,
         title: Row(
           children: [
             Text('Wiki', style: TextStyle(color: c.textPrimary)),
@@ -507,7 +507,7 @@ class _WikiTreeTabState extends State<_WikiTreeTab>
             heroTag: 'wiki-doc',
             onPressed: _newDoc,
             backgroundColor: c.accent,
-            foregroundColor: Colors.white,
+            foregroundColor: const Color(0xFF0A0A17),
             child: const Icon(Icons.note_add),
           ),
         ],

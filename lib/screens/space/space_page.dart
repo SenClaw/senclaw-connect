@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import '../../services/relay_manager.dart';
 import '../../theme/tokens.dart';
-import '../../widgets/app_drawer.dart';
 import '../../widgets/states.dart';
+import '../../widgets/ui/hub_scaffold.dart';
 
-/// Shared chrome for a standalone Space screen: titled AppBar + the shared
-/// sidebar (☰) + the feature body. Used by Notes/Schedules/Apps screens.
+/// Shared chrome for a Space screen: titled AppBar + the feature body. Inside
+/// a hub (Space / Tự động) the hub shows the title, so only the body renders.
+/// Used by Notes/Schedules/Apps screens.
 class SpacePage extends StatelessWidget {
   const SpacePage({super.key, required this.title, required this.child});
   final String title;
@@ -14,18 +15,10 @@ class SpacePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    if (HubEmbed.of(context)) return ColoredBox(color: c.bg, child: child);
     return Scaffold(
       backgroundColor: c.bg,
-      drawer: const AppDrawer(),
       appBar: AppBar(
-        backgroundColor: c.surface,
-        elevation: 0,
-        leading: Builder(
-          builder: (ctx) => IconButton(
-            icon: Icon(Icons.menu, color: c.textSecondary),
-            onPressed: () => Scaffold.of(ctx).openDrawer(),
-          ),
-        ),
         title: Row(
           children: [
             Text(title, style: TextStyle(color: c.textPrimary)),
@@ -38,10 +31,7 @@ class SpacePage extends StatelessWidget {
           ],
         ),
       ),
-      body: Container(
-        decoration: BoxDecoration(color: c.bg),
-        child: child,
-      ),
+      body: ColoredBox(color: c.bg, child: child),
     );
   }
 }

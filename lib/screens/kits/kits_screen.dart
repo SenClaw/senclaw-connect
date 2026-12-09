@@ -133,7 +133,6 @@ class _KitsScreenState extends State<KitsScreen>
     return Scaffold(
       backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: c.surface,
         elevation: 0,
         title: Row(
           children: [

@@ -14,9 +14,9 @@ class AppTokens {
   static const Color brand = Color(0xFF5BBFE8); // colorPrimary
   static const Color brandAlt = Color(0xFF722ED1); // antd purple-6
   static const Color cyan = Color(0xFF13C2C2); // antd cyan-6
-  static const Color success = Color(0xFF52C41A); // antd green-6
+  static const Color success = Color(0xFF73D13D); // desktop success
   static const Color warning = Color(0xFFFAAD14); // antd gold-6
-  static const Color danger = Color(0xFFFF4D4F); // antd red-5
+  static const Color danger = Color(0xFFFF7875); // desktop danger
 
   // ── Spacing scale (antd 8px base, 4px steps) ────────────────────────────
   static const double s2 = 2;
@@ -35,6 +35,7 @@ class AppTokens {
   static const double rMd = 6;
   static const double rLg = 8;
   static const double rXl = 12;
+  static const double rCard = 14; // mobile card / list group
   static const double rFull = 999;
 
   // ── Control sizing (antd controlHeight = 32; touch targets a bit taller) ─

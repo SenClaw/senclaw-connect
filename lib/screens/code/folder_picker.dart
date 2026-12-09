@@ -192,7 +192,7 @@ class _FolderPickerState extends State<FolderPicker> {
                 label: Text(tr('Chọn thư mục này', 'Choose this folder')),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: c.accent,
-                  foregroundColor: Colors.white,
+                  foregroundColor: const Color(0xFF0A0A17),
                   padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
               ),

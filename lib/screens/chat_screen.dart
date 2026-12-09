@@ -19,12 +19,13 @@ import '../services/logger_service.dart';
 import '../services/sessions_provider.dart';
 import '../services/workbench_store.dart';
 import '../theme/tokens.dart';
-import '../widgets/app_drawer.dart';
+import '../services/pending_interactions.dart';
 import '../widgets/interaction_cards.dart';
 import '../widgets/markdown_text.dart';
 import '../widgets/widget_card.dart';
 import 'agent_select_screen.dart';
 import 'new_chat_screen.dart';
+import 'sessions_screen.dart';
 import 'workbench/workbench_screen.dart';
 import '../widgets/watch_strip.dart';
 
@@ -491,6 +492,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (requestId.isEmpty) return;
     // Avoid duplicate cards (snapshot replay / re-broadcast).
     if (_messages.any((m) => m.requestId == requestId)) return;
+    PendingInteractions.instance.add(role, requestId, data);
     setState(() {
       _messages.add(ChatMessage(
         '',
@@ -506,6 +508,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   void _markResolved(String requestId, String? label) {
     if (requestId.isEmpty) return;
+    PendingInteractions.instance.resolve(requestId);
     final idx = _messages.indexWhere((m) => m.requestId == requestId);
     if (idx < 0) return;
     setState(() {
@@ -522,6 +525,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       msg.resolved = true;
       msg.resolvedText = label;
     });
+    PendingInteractions.instance.resolve(msg.requestId!);
     try {
       await ChatApi().respondPermission(msg.requestId!, key);
     } catch (e) {
@@ -537,6 +541,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Future<void> _respondQuestion(
       ChatMessage msg, Map<String, dynamic> answers) async {
     setState(() => msg.resolved = true);
+    PendingInteractions.instance.resolve(msg.requestId!);
     try {
       await ChatApi().respondQuestion(msg.requestId!, answers);
     } catch (e) {
@@ -1343,7 +1348,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         sessionsProvider, (_, next) => _reconcileSession());
     return Scaffold(
       backgroundColor: c.bg,
-      drawer: const AppDrawer(),
       appBar: _buildAppBar(),
       body: Container(
         decoration: BoxDecoration(color: c.bg),
@@ -1369,60 +1373,56 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final c = context.colors;
     final agentName = _selectedAgent?.name ?? (_agentLoaded ? '—' : '…');
 
-    return AppBar(
-      backgroundColor: c.surface,
-      elevation: 0,
-      // Hamburger opens drawer
-      leading: Builder(
-        builder: (ctx) => IconButton(
-          icon: Icon(Icons.menu, color: c.textSecondary),
-          onPressed: () => Scaffold.of(ctx).openDrawer(),
-        ),
-      ),
-      // Center: agent selector
-      title: GestureDetector(
-        onTap: _agents.length > 1 ? _openAgentPicker : null,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircleAvatar(
-              radius: 15,
-              backgroundColor: c.accent.withValues(alpha: 0.2),
-              child: Text(
-                agentName.isNotEmpty ? agentName[0].toUpperCase() : 'A',
-                style: TextStyle(
-                  color: c.accent,
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                ),
+    // Session name on top; agent and model underneath, each its own picker.
+    final sessions = ref.watch(sessionsProvider);
+    final session = sessions.where((x) => x.jid == _chatJid).firstOrNull;
+    final title = session?.title ?? agentName;
+
+    Widget picker(String label, VoidCallback? onTap) => InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(6),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 120),
+                child: Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: c.textMuted, fontSize: 12)),
               ),
-            ),
-            const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  agentName,
-                  style: TextStyle(
-                    color: c.textPrimary,
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                if (_selectedAgent != null)
-                  Text(
-                    _selectedAgent!.folder,
-                    style: TextStyle(color: c.textMuted, fontSize: 10),
-                  ),
-              ],
-            ),
-            if (_agents.length > 1) ...[
-              const SizedBox(width: 4),
-              Icon(Icons.expand_more, color: c.textMuted, size: 16),
-            ],
-          ],
-        ),
+              if (onTap != null)
+                Icon(Icons.expand_more, size: 14, color: c.textMuted),
+            ]),
+          ),
+        );
+
+    return AppBar(
+      backgroundColor: c.bg,
+      elevation: 0,
+      shape: Border(bottom: BorderSide(color: c.border)),
+      leading: IconButton(
+        tooltip: tr('Danh sách phiên', 'Sessions'),
+        icon: Icon(Icons.segment, color: c.textSecondary),
+        onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const SessionsScreen())),
+      ),
+      title: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  color: c.textPrimary,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600)),
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            picker(agentName, _agents.length > 1 ? _openAgentPicker : null),
+            Text(' · ', style: TextStyle(color: c.textMuted, fontSize: 12)),
+            picker(_modelLabel, _selectedAgent != null ? _pickModel : null),
+          ]),
+        ],
       ),
       centerTitle: true,
       // Reload button
@@ -1475,17 +1475,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             },
           ),
         IconButton(
-          icon: Icon(Icons.add_comment_outlined, color: c.textSecondary),
-          tooltip: tr('Tạo mới', 'New'),
+          icon: Icon(Icons.add, color: c.textSecondary),
+          tooltip: tr('Phiên mới', 'New session'),
           onPressed: _openNewChat,
         ),
-        IconButton(
-          icon: Icon(Icons.refresh, color: c.textMuted),
-          tooltip: tr('Tải lại', 'Reload'),
-          onPressed: () {
-            _reloadAgentList();
-            if (_selectedAgent != null) _reloadHistory();
+        PopupMenuButton<String>(
+          tooltip: tr('Thêm', 'More'),
+          icon: Icon(Icons.more_vert, color: c.textMuted, size: 20),
+          onSelected: (v) {
+            if (v == 'reload') {
+              _reloadAgentList();
+              if (_selectedAgent != null) _reloadHistory();
+            }
           },
+          itemBuilder: (_) => [
+            PopupMenuItem(value: 'reload', child: Text(tr('Tải lại', 'Reload'))),
+          ],
         ),
       ],
     );
@@ -2022,65 +2027,64 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final enabled = _selectedAgent != null;
     final canSend = enabled &&
         (_messageController.text.trim().isNotEmpty || _attachments.isNotEmpty);
+    final iconColor = enabled ? c.textSecondary : c.textMuted;
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
       decoration: BoxDecoration(
-        color: c.surfaceAlt,
+        color: c.bg,
         border: Border(top: BorderSide(color: c.border)),
       ),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (_attachments.isNotEmpty) _attachmentPreviews(c),
-            TextField(
-              controller: _messageController,
-              enabled: enabled,
-              minLines: 1,
-              maxLines: 5,
-              onChanged: (_) => setState(() {}),
-              style: TextStyle(color: c.textPrimary),
-              decoration: InputDecoration(
-                hintText: enabled
-                    ? tr('Nhắn tin…', 'Type a message…')
-                    : tr('Chọn profile để bắt đầu', 'Select a profile to start'),
-                hintStyle: TextStyle(color: c.textMuted),
-                border: InputBorder.none,
-                isCollapsed: true,
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-              ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_attachments.isNotEmpty) _attachmentPreviews(c),
+          Container(
+            padding: const EdgeInsets.fromLTRB(2, 2, 4, 2),
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: c.borderStrong.withValues(alpha: 0.6)),
             ),
-            const SizedBox(height: 4),
-            Row(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(children: [
-                      _composerChip(
-                          c,
-                          Icons.person_outline,
-                          _selectedAgent?.name ?? 'Profile',
-                          _agents.isNotEmpty ? _openAgentPicker : null),
-                      const SizedBox(width: 6),
-                      _composerChip(c, Icons.memory, _modelLabel, _pickModel),
-                    ]),
-                  ),
-                ),
                 IconButton(
                   tooltip: tr('Đính kèm ảnh', 'Attach image'),
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(Icons.image_outlined,
-                      color: enabled ? c.textSecondary : c.textMuted),
+                  icon: Icon(Icons.add, color: iconColor),
                   onPressed: enabled ? _pickImage : null,
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: TextField(
+                      controller: _messageController,
+                      enabled: enabled,
+                      minLines: 1,
+                      maxLines: 5,
+                      onChanged: (_) => setState(() {}),
+                      style: TextStyle(color: c.textPrimary),
+                      decoration: InputDecoration(
+                        hintText: enabled
+                            ? tr('Nhắn tin…', 'Type a message…')
+                            : tr('Chọn profile để bắt đầu',
+                                'Select a profile to start'),
+                        hintStyle: TextStyle(color: c.textMuted),
+                        filled: false,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
+                        isCollapsed: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 2, vertical: 10),
+                      ),
+                    ),
+                  ),
                 ),
                 IconButton(
                   tooltip: _recording
                       ? tr('Dừng ghi', 'Stop recording')
                       : tr('Nói', 'Speak'),
-                  visualDensity: VisualDensity.compact,
                   icon: Icon(_recording ? Icons.stop_circle : Icons.mic_none,
                       color: _recording
                           ? AppTokens.danger
@@ -2089,54 +2093,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                               : c.textMuted)),
                   onPressed: enabled && _sttAvailable ? _toggleMic : null,
                 ),
-                const SizedBox(width: 2),
-                Container(
-                  decoration: BoxDecoration(
-                      color: canSend ? c.accent : c.surface,
-                      shape: BoxShape.circle),
-                  child: IconButton(
-                    tooltip: tr('Gửi', 'Send'),
-                    visualDensity: VisualDensity.compact,
-                    icon: Icon(Icons.arrow_upward,
-                        size: 18,
-                        color: canSend ? Colors.white : c.textMuted),
-                    onPressed: canSend ? _send : null,
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: IconButton.filled(
+                      tooltip: tr('Gửi', 'Send'),
+                      style: IconButton.styleFrom(
+                        backgroundColor: canSend ? c.accent : c.surfaceAlt,
+                        disabledBackgroundColor: c.surfaceAlt,
+                      ),
+                      icon: Icon(Icons.arrow_upward,
+                          size: 20,
+                          color: canSend
+                              ? const Color(0xFF0A0A17)
+                              : c.textMuted),
+                      onPressed: canSend ? _send : null,
+                    ),
                   ),
                 ),
               ],
             ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _composerChip(
-      AppColors c, IconData icon, String label, VoidCallback? onTap) {
-    final active = onTap != null;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: c.surface,
-          borderRadius: BorderRadius.circular(AppTokens.rMd),
-          border: Border.all(color: c.border),
-        ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 14, color: active ? c.textSecondary : c.textMuted),
-          const SizedBox(width: 5),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 130),
-            child: Text(label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    color: active ? c.textSecondary : c.textMuted,
-                    fontSize: 12)),
           ),
-          if (active) Icon(Icons.expand_more, size: 14, color: c.textMuted),
-        ]),
+        ],
       ),
     );
   }

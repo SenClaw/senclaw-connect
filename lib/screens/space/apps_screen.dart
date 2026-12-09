@@ -263,7 +263,7 @@ class _AppsTabState extends State<_AppsTab>
       floatingActionButton: FloatingActionButton(
         onPressed: _register,
         backgroundColor: c.accent,
-        foregroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0A0A17),
         child: const Icon(Icons.add),
       ),
       body: _buildBody(),

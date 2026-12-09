@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../models/workflow_models.dart';
 import '../../services/language_service.dart';
 import '../../services/workflow_api.dart';
+import '../../widgets/ui/hub_scaffold.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/markdown_text.dart';
 
@@ -175,17 +176,15 @@ class _WorkflowScreenState extends State<WorkflowScreen> {
       length: 2,
       child: Scaffold(
         backgroundColor: c.bg,
-        appBar: AppBar(
-          backgroundColor: c.surface,
-          elevation: 0,
-          title: Text(tr('Quy trình', 'Workflow'),
+        appBar: hubAwareAppBar(
+        context,
+        title: Text(tr('Quy trình', 'Workflow'),
               style: TextStyle(color: c.textPrimary)),
-          iconTheme: IconThemeData(color: c.textPrimary),
-          bottom: TabBar(tabs: [
+        bottom: TabBar(tabs: [
             Tab(text: tr('Lượt chạy (${_runs.length})', 'Runs (${_runs.length})')),
             Tab(text: tr('Mẫu (${_defs.length})', 'Templates (${_defs.length})')),
           ]),
-        ),
+      ),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
             : TabBarView(children: [_runsTab(c), _defsTab(c)]),
@@ -380,7 +379,6 @@ class _WorkflowRunDetailScreenState extends State<WorkflowRunDetailScreen> {
     return Scaffold(
       backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: c.surface,
         elevation: 0,
         iconTheme: IconThemeData(color: c.textPrimary),
         title: Text(r?.title ?? widget.runId,

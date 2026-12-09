@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
-import 'chat_screen.dart';
+import 'main_shell.dart';
 import '../services/connect_qr.dart';
 import '../services/language_service.dart';
 import '../services/config_service.dart';
@@ -255,7 +255,7 @@ class _PairingScreenState extends State<PairingScreen>
               if (!mounted) return;
               Navigator.pushAndRemoveUntil(
                 context,
-                MaterialPageRoute(builder: (context) => const ChatScreen()),
+                MaterialPageRoute(builder: (context) => const MainShell()),
                 (route) => false,
               );
               return;

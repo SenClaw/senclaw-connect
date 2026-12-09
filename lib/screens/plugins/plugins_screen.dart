@@ -35,7 +35,6 @@ class _PluginsScreenState extends State<PluginsScreen>
     return Scaffold(
       backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: c.surface,
         elevation: 0,
         title: Row(
           children: [
@@ -188,7 +187,7 @@ class _SkillsTabState extends State<_SkillsTab>
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _openSearch,
         backgroundColor: c.accent,
-        foregroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0A0A17),
         icon: const Icon(Icons.search),
         label: const Text('ClawHub'),
       ),
@@ -531,7 +530,7 @@ class _SubagentsTabState extends State<_SubagentsTab>
       floatingActionButton: FloatingActionButton(
         onPressed: _create,
         backgroundColor: c.accent,
-        foregroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0A0A17),
         child: const Icon(Icons.add),
       ),
       body: _buildBody(),
@@ -675,7 +674,7 @@ class _SubagentEditorState extends State<_SubagentEditor> {
               onPressed: _saving ? null : _save,
               style: ElevatedButton.styleFrom(
                 backgroundColor: c.accent,
-                foregroundColor: Colors.white,
+                foregroundColor: const Color(0xFF0A0A17),
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
               child: _saving
@@ -845,7 +844,7 @@ class _PluginsTabState extends State<_PluginsTab>
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _openInstall,
         backgroundColor: c.accent,
-        foregroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0A0A17),
         icon: const Icon(Icons.cloud_download_outlined),
         label: Text(tr('Cài plugin', 'Install plugin')),
       ),
@@ -1185,7 +1184,7 @@ class _McpTabState extends State<_McpTab> with AutomaticKeepAliveClientMixin {
       floatingActionButton: FloatingActionButton(
         onPressed: _add,
         backgroundColor: c.accent,
-        foregroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0A0A17),
         child: const Icon(Icons.add),
       ),
       body: _buildBody(),
@@ -1453,7 +1452,7 @@ class _McpEditorState extends State<_McpEditor> {
                 onPressed: _saving ? null : _save,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: c.accent,
-                  foregroundColor: Colors.white,
+                  foregroundColor: const Color(0xFF0A0A17),
                   padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
                 child: _saving
@@ -1676,7 +1675,7 @@ class _MarketplaceTabState extends State<_MarketplaceTab>
       floatingActionButton: FloatingActionButton(
         onPressed: _add,
         backgroundColor: c.accent,
-        foregroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0A0A17),
         child: const Icon(Icons.add),
       ),
       body: _buildBody(),
@@ -2066,7 +2065,7 @@ class _HooksTabState extends State<_HooksTab>
               onPressed: _saving ? null : _save,
               style: ElevatedButton.styleFrom(
                 backgroundColor: c.accent,
-                foregroundColor: Colors.white,
+                foregroundColor: const Color(0xFF0A0A17),
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
               child: _saving

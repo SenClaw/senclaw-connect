@@ -77,7 +77,6 @@ class _AppWebViewScreenState extends State<AppWebViewScreen> {
     return Scaffold(
       backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: c.surface,
         elevation: 0,
         title: Text(widget.title, style: TextStyle(color: c.textPrimary)),
         actions: [

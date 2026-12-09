@@ -17,146 +17,183 @@ class WelcomeScreen extends StatelessWidget {
         child: ListenableBuilder(
           listenable: LanguageService(),
           builder: (context, _) {
+            // Scrolls when the screen is short (landscape, small phones);
+            // otherwise fills it so the Spacers center the content.
             return SafeArea(
-              child: Column(
-                children: [
-                  // Language Selector at top right
-                  Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        IconButton(
-                          icon: Icon(
-                            Icons.settings,
-                            color: c.textSecondary,
+              child: LayoutBuilder(
+                builder: (context, box) => SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: box.maxHeight),
+                    child: IntrinsicHeight(
+                      child: Column(
+                        children: [
+                          // Language Selector at top right
+                          Padding(
+                            padding: const EdgeInsets.all(20),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                IconButton(
+                                  icon: Icon(
+                                    Icons.settings,
+                                    color: c.textSecondary,
+                                  ),
+                                  onPressed: () => _showSettingsDialog(context),
+                                ),
+                                Row(
+                                  children: [
+                                    _buildLanguageButton(context, 'vi', 'VN'),
+                                    const SizedBox(width: 10),
+                                    _buildLanguageButton(context, 'en', 'EN'),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
-                          onPressed: () => _showSettingsDialog(context),
-                        ),
-                        Row(
-                          children: [
-                            _buildLanguageButton(context, 'vi', 'VN'),
-                            const SizedBox(width: 10),
-                            _buildLanguageButton(context, 'en', 'EN'),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Spacer(),
-                  // Logo placeholder or Icon
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: c.accent.withValues(alpha: 0.2),
-                          blurRadius: 60,
-                          spreadRadius: 5,
-                        ),
-                      ],
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(100),
-                      child: Image.asset(
-                        'assets/images/logo.png',
-                        height: 180,
-                        width: 180,
-                        fit: BoxFit.contain,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 30),
-                  Text(
-                    t('welcome_title'),
-                    style: TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.bold,
-                      color: c.textPrimary,
-                      letterSpacing: 1.2,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    t('welcome_subtitle'),
-                    style: TextStyle(
-                      fontSize: 16,
-                      color: c.textSecondary,
-                    ),
-                  ),
-                  const Spacer(),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 40),
-                    child: Container(
-                      width: double.infinity,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(20),
-                        color: c.accent,
-                        boxShadow: [
-                          BoxShadow(
-                            color: c.accent.withValues(alpha: 0.3),
-                            blurRadius: 25,
-                            offset: const Offset(0, 8),
+                          const Spacer(),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 24),
+                            child: Column(
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(18),
+                                  child: Image.asset(
+                                    'assets/images/logo.png',
+                                    width: 72,
+                                    height: 72,
+                                    fit: BoxFit.cover,
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                                Text(
+                                  tr(
+                                    'Kết nối với SenClaw',
+                                    'Connect to SenClaw',
+                                  ),
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.w700,
+                                    color: c.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  tr(
+                                    'Điều khiển agent trên máy tính của bạn từ điện thoại, ở bất cứ đâu.',
+                                    'Drive the agents on your computer from your phone, from anywhere.',
+                                  ),
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    color: c.textSecondary,
+                                  ),
+                                ),
+                                const SizedBox(height: 32),
+                                _step(
+                                  c,
+                                  '1',
+                                  tr(
+                                    'Trên desktop hoặc web, mở Kênh → Ứng dụng di động',
+                                    'On desktop or web, open Channels → Mobile app',
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+                                _step(
+                                  c,
+                                  '2',
+                                  tr(
+                                    'Quét mã QR hiện ra. Mã cũ semaclaw:// vẫn dùng được.',
+                                    'Scan the QR it shows. Old semaclaw:// codes still work.',
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
+                          const Spacer(),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 24),
+                            child: SizedBox(
+                              width: double.infinity,
+                              height: 50,
+                              child: FilledButton.icon(
+                                onPressed: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) => const PairingScreen(),
+                                  ),
+                                ),
+                                style: FilledButton.styleFrom(
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  textStyle: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.qr_code_scanner,
+                                  size: 20,
+                                ),
+                                label: Text(tr('Quét mã QR', 'Scan QR code')),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.lock_outline,
+                                size: 14,
+                                color: c.textMuted,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                tr(
+                                  'Mã hoá đầu-cuối qua relay hub',
+                                  'End-to-end encrypted over the relay hub',
+                                ),
+                                style: TextStyle(
+                                  color: c.textMuted,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          FutureBuilder<String?>(
+                            future: ConfigService().hubUrl,
+                            builder: (context, snapshot) {
+                              final hub = (snapshot.data ?? '').trim();
+                              final displayHub = hub.isEmpty
+                                  ? 'https://senclaw-hub.bacnd.com'
+                                  : hub;
+                              return TextButton.icon(
+                                onPressed: () => _showSettingsDialog(context),
+                                icon: Icon(
+                                  Icons.link,
+                                  color: c.textSecondary,
+                                  size: 18,
+                                ),
+                                label: Text(
+                                  'Hub URL: $displayHub',
+                                  style: TextStyle(
+                                    color: c.textSecondary,
+                                    fontSize: 12,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 24),
                         ],
                       ),
-                      child: ElevatedButton(
-                        onPressed: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => const PairingScreen(),
-                            ),
-                          );
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.transparent,
-                          shadowColor: Colors.transparent,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                        ),
-                        child: Text(
-                          t('start_now'),
-                          style: const TextStyle(
-                            color: Color(0xFF0A1A22),
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  FutureBuilder<String?>(
-                    future: ConfigService().hubUrl,
-                    builder: (context, snapshot) {
-                      final hub = (snapshot.data ?? '').trim();
-                      final displayHub = hub.isEmpty
-                          ? 'https://senclaw-hub.bacnd.com'
-                          : hub;
-                      return TextButton.icon(
-                        onPressed: () => _showSettingsDialog(context),
-                        icon: Icon(
-                          Icons.link,
-                          color: c.textSecondary,
-                          size: 18,
-                        ),
-                        label: Text(
-                          'Hub URL: $displayHub',
-                          style: TextStyle(
-                            color: c.textSecondary,
-                            fontSize: 12,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 40),
-                ],
+                ),
               ),
             );
           },
@@ -164,6 +201,36 @@ class WelcomeScreen extends StatelessWidget {
       ),
     );
   }
+
+  Widget _step(AppColors c, String n, String text) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Container(
+        width: 24,
+        height: 24,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: c.accent.withValues(alpha: 0.16),
+          shape: BoxShape.circle,
+        ),
+        child: Text(
+          n,
+          style: TextStyle(
+            color: c.accent,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: Text(
+          text,
+          style: TextStyle(color: c.textPrimary, fontSize: 14, height: 1.45),
+        ),
+      ),
+    ],
+  );
 
   Widget _buildLanguageButton(BuildContext context, String code, String label) {
     final c = context.colors;
@@ -177,10 +244,7 @@ class WelcomeScreen extends StatelessWidget {
         decoration: BoxDecoration(
           color: isSelected ? c.accentSoft : Colors.transparent,
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: isSelected ? c.accent : c.border,
-            width: 1,
-          ),
+          border: Border.all(color: isSelected ? c.accent : c.border, width: 1),
         ),
         child: Text(
           label,
@@ -230,10 +294,7 @@ class WelcomeScreen extends StatelessWidget {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: Text(
-                t('cancel'),
-                style: TextStyle(color: c.textMuted),
-              ),
+              child: Text(t('cancel'), style: TextStyle(color: c.textMuted)),
             ),
             TextButton(
               onPressed: () async {
@@ -243,10 +304,7 @@ class WelcomeScreen extends StatelessWidget {
                 ); // Force recalculation/re-verification
                 if (context.mounted) Navigator.pop(context);
               },
-              child: Text(
-                t('save'),
-                style: TextStyle(color: c.accent),
-              ),
+              child: Text(t('save'), style: TextStyle(color: c.accent)),
             ),
           ],
         );

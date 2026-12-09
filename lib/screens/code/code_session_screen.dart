@@ -36,7 +36,6 @@ class _CodeSessionScreenState extends State<CodeSessionScreen>
     return Scaffold(
       backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: c.surface,
         elevation: 0,
         iconTheme: IconThemeData(color: c.textPrimary),
         title: Column(

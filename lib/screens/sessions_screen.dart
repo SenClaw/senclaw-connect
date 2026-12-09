@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/relay_providers.dart';
+import '../core/shell_tab.dart';
+import '../widgets/ui/sc_widgets.dart';
 import '../core/prefs.dart';
 import '../models/session_model.dart';
 import '../services/relay_manager.dart';
@@ -23,6 +26,9 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
   late Set<String> _collapsed;
   String? _renaming;
   final _renameCtrl = TextEditingController();
+  String _query = '';
+  // 0 = all, 1 = chat, 2 = code.
+  int _type = 0;
 
   @override
   void initState() {
@@ -50,6 +56,7 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
   void _open(SessionInfo s) {
     ref.read(sessionsProvider.notifier).select(s.jid, folder: s.folder);
     ref.read(selectedSessionJidProvider.notifier).state = s.jid;
+    ref.read(shellTabProvider.notifier).state = ShellTab.chat;
     Navigator.of(context).pop();
   }
 
@@ -73,6 +80,7 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
     // Clear the explicit selection so the chat follows the freshly-active
     // session the daemon just created.
     ref.read(selectedSessionJidProvider.notifier).state = null;
+    ref.read(shellTabProvider.notifier).state = ShellTab.chat;
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -112,20 +120,34 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
   }
 
   static const _chronoOrder = {
-    'today': 0, 'yesterday': 1, 'past7': 2, 'past30': 3, 'older': 4,
+    'today': 0,
+    'yesterday': 1,
+    'past7': 2,
+    'past30': 3,
+    'older': 4,
   };
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final sessions = ref.watch(sessionsProvider);
+    final all = ref.watch(sessionsProvider);
+    final waiting =
+        ref.watch(relayConnectedProvider) && !ref.watch(daemonReadyProvider);
+    final hasCode = all.any((s) => s.groupType == 'code');
+    final q = _query.trim().toLowerCase();
+    final sessions = all.where((s) {
+      if (_type == 1 && s.groupType == 'code') return false;
+      if (_type == 2 && s.groupType != 'code') return false;
+      return q.isEmpty ||
+          s.title.toLowerCase().contains(q) ||
+          s.folder.toLowerCase().contains(q);
+    }).toList();
     final pinned = ref.watch(pinnedProvider);
     final groupMode = ref.watch(groupModeProvider);
     final sort = ref.watch(sortProvider);
     final selected = ref.watch(selectedSessionJidProvider);
 
-    final pinnedItems =
-        sessions.where((s) => pinned.contains(s.jid)).toList();
+    final pinnedItems = sessions.where((s) => pinned.contains(s.jid)).toList();
     final rest = sessions.where((s) => !pinned.contains(s.jid)).toList();
 
     final buckets =
@@ -145,8 +167,9 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
     }
     for (final b in buckets.values) {
       if (sort == SortMode.name) {
-        b.items.sort((a, x) =>
-            a.title.toLowerCase().compareTo(x.title.toLowerCase()));
+        b.items.sort(
+          (a, x) => a.title.toLowerCase().compareTo(x.title.toLowerCase()),
+        );
       } else {
         b.items.sort((a, x) => _ts(x).compareTo(_ts(a)));
       }
@@ -155,15 +178,16 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
       ..sort((a, b) {
         switch (groupMode) {
           case GroupMode.date:
-            return (_chronoOrder[a.key] ?? 99)
-                .compareTo(_chronoOrder[b.key] ?? 99);
+            return (_chronoOrder[a.key] ?? 99).compareTo(
+              _chronoOrder[b.key] ?? 99,
+            );
           case GroupMode.none:
             return 0;
           case GroupMode.agent:
             return sort == SortMode.name
-                ? a.value.label
-                    .toLowerCase()
-                    .compareTo(b.value.label.toLowerCase())
+                ? a.value.label.toLowerCase().compareTo(
+                    b.value.label.toLowerCase(),
+                  )
                 : b.value.maxTs.compareTo(a.value.maxTs);
         }
       });
@@ -171,16 +195,14 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
     return Scaffold(
       backgroundColor: c.bg,
       appBar: AppBar(
-        backgroundColor: c.surface,
-        elevation: 0,
-        title: Text(tr('Phiên trò chuyện', 'Sessions'),
-            style: TextStyle(color: c.textPrimary, fontSize: 16)),
-        iconTheme: IconThemeData(color: c.textSecondary),
+        title: Text(tr('Phiên', 'Sessions')),
         actions: [
-          IconButton(
-            tooltip: tr('Tải lại', 'Reload'),
-            icon: Icon(Icons.refresh, color: c.textMuted),
-            onPressed: () => ref.read(sessionsProvider.notifier).refresh(),
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: ScHeaderButton(
+              label: tr('+ Phiên mới', '+ New session'),
+              onPressed: _newSession,
+            ),
           ),
         ],
       ),
@@ -189,31 +211,52 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(
-                  AppTokens.s12, AppTokens.s12, AppTokens.s12, AppTokens.s8),
-              child: FilledButton.icon(
-                onPressed: _newSession,
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: Text(tr('Phiên mới', 'New Session')),
-                style: FilledButton.styleFrom(
-                  backgroundColor: c.accent,
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  padding:
-                      const EdgeInsets.symmetric(vertical: AppTokens.s12),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(AppTokens.rXl)),
-                  textStyle: const TextStyle(
-                      fontSize: 13, fontWeight: FontWeight.w600),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+              child: TextField(
+                onChanged: (v) => setState(() => _query = v),
+                style: TextStyle(color: c.textPrimary),
+                decoration: InputDecoration(
+                  hintText: tr('Tìm phiên…', 'Search sessions…'),
+                  prefixIcon: const Icon(Icons.search, size: 18),
+                  fillColor: c.surface,
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide(color: c.border),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide(color: c.accent),
+                  ),
                 ),
               ),
             ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: ScChipBar(
+                labels: [
+                  tr('Tất cả ${all.length}', 'All ${all.length}'),
+                  'Chat',
+                  if (hasCode) 'Code',
+                ],
+                index: _type,
+                onChanged: (i) => setState(() => _type = i),
+              ),
+            ),
             Expanded(
-              child: sessions.isEmpty
+              child: sessions.isEmpty && waiting
+                  ? ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: const [ScDaemonWaitNotice()],
+                    )
+                  : sessions.isEmpty
                   ? Center(
                       child: Text(
-                        tr('Chưa có phiên nào.\nNhấn + Phiên mới ở trên.',
-                            'No sessions yet.\nTap + New Session above.'),
+                        all.isEmpty
+                            ? tr(
+                                'Chưa có phiên nào.\nNhấn + Phiên mới ở trên.',
+                                'No sessions yet.\nTap + New Session above.',
+                              )
+                            : tr('Không có phiên khớp', 'No matching sessions'),
                         textAlign: TextAlign.center,
                         style: TextStyle(color: c.textMuted, fontSize: 12),
                       ),
@@ -228,8 +271,14 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
                         ],
                         _organizeHeader(groupMode),
                         for (final entry in ordered)
-                          _bucketView(entry.key, entry.value.label,
-                              entry.value.items, groupMode, selected, pinned),
+                          _bucketView(
+                            entry.key,
+                            entry.value.label,
+                            entry.value.items,
+                            groupMode,
+                            selected,
+                            pinned,
+                          ),
                       ],
                     ),
             ),
@@ -240,37 +289,49 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
   }
 
   Widget _sectionLabel(String label) => Padding(
-        padding: const EdgeInsets.fromLTRB(
-            AppTokens.s16, AppTokens.s8, AppTokens.s16, AppTokens.s4),
-        child: Text(label.toUpperCase(),
-            style: TextStyle(
-              color: context.colors.textMuted,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.2,
-            )),
-      );
+    padding: const EdgeInsets.fromLTRB(
+      AppTokens.s16,
+      AppTokens.s8,
+      AppTokens.s16,
+      AppTokens.s4,
+    ),
+    child: Text(
+      label.toUpperCase(),
+      style: TextStyle(
+        color: context.colors.textMuted,
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 1.2,
+      ),
+    ),
+  );
 
   Widget _organizeHeader(GroupMode groupMode) {
     final c = context.colors;
     final title = groupMode == GroupMode.none
         ? tr('Phiên', 'Sessions')
         : groupMode == GroupMode.date
-            ? ''
-            : tr('Theo agent', 'By agent');
+        ? ''
+        : tr('Theo agent', 'By agent');
     return Padding(
       padding: const EdgeInsets.fromLTRB(
-          AppTokens.s16, AppTokens.s8, AppTokens.s8, AppTokens.s4),
+        AppTokens.s16,
+        AppTokens.s8,
+        AppTokens.s8,
+        AppTokens.s4,
+      ),
       child: Row(
         children: [
           Expanded(
-            child: Text(title.toUpperCase(),
-                style: TextStyle(
-                  color: c.textMuted,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.2,
-                )),
+            child: Text(
+              title.toUpperCase(),
+              style: TextStyle(
+                color: c.textMuted,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.2,
+              ),
+            ),
           ),
           const _OrganizeMenu(),
         ],
@@ -278,8 +339,14 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
     );
   }
 
-  Widget _bucketView(String key, String label, List<SessionInfo> items,
-      GroupMode groupMode, String? selected, Set<String> pinned) {
+  Widget _bucketView(
+    String key,
+    String label,
+    List<SessionInfo> items,
+    GroupMode groupMode,
+    String? selected,
+    Set<String> pinned,
+  ) {
     final c = context.colors;
     final collapsedKey = '${groupMode.name}:$key';
     final isCollapsed = _collapsed.contains(collapsedKey);
@@ -291,29 +358,40 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
           onTap: () => _toggleBucket(collapsedKey),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(
-                AppTokens.s16, AppTokens.s8, AppTokens.s16, AppTokens.s4),
+              AppTokens.s16,
+              AppTokens.s8,
+              AppTokens.s16,
+              AppTokens.s4,
+            ),
             child: Row(
               children: [
-                Icon(isCollapsed ? Icons.chevron_right : Icons.expand_more,
-                    size: 14, color: c.textMuted),
+                Icon(
+                  isCollapsed ? Icons.chevron_right : Icons.expand_more,
+                  size: 14,
+                  color: c.textMuted,
+                ),
                 if (isAgent) ...[
                   const SizedBox(width: 2),
                   Icon(Icons.smart_toy_outlined, size: 12, color: c.textMuted),
                 ],
                 const SizedBox(width: AppTokens.s4),
                 Expanded(
-                  child: Text(label.toUpperCase(),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: c.textMuted,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1,
-                      )),
+                  child: Text(
+                    label.toUpperCase(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: c.textMuted,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1,
+                    ),
+                  ),
                 ),
-                Text('${items.length}',
-                    style: TextStyle(color: c.textMuted, fontSize: 11)),
+                Text(
+                  '${items.length}',
+                  style: TextStyle(color: c.textMuted, fontSize: 11),
+                ),
               ],
             ),
           ),
@@ -330,34 +408,51 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
     final isRenaming = _renaming == s.jid;
     final isPinned = pinned.contains(s.jid);
 
+    final isCode = s.groupType == 'code';
+    final letter = isCode
+        ? '</>'
+        : (s.title.isNotEmpty ? s.title.characters.first.toUpperCase() : '?');
+    final tone = isCode
+        ? ScTone.ok
+        : (s.active ? ScTone.accent : ScTone.purple);
+
     return Padding(
-      padding:
-          const EdgeInsets.symmetric(horizontal: AppTokens.s8, vertical: 1),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppTokens.s8,
+        vertical: 1,
+      ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(AppTokens.rMd),
+        borderRadius: BorderRadius.circular(AppTokens.rLg),
         onTap: isRenaming ? null : () => _open(s),
         child: Container(
-          padding: const EdgeInsets.symmetric(
-              horizontal: AppTokens.s12, vertical: 6),
+          constraints: const BoxConstraints(minHeight: 60),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
           decoration: BoxDecoration(
-            color: isSelected ? c.accentSoft : Colors.transparent,
-            borderRadius: BorderRadius.circular(AppTokens.rMd),
+            color: isSelected
+                ? c.accent.withValues(alpha: 0.08)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(AppTokens.rLg),
           ),
           child: Row(
             children: [
               Container(
-                width: 7,
-                height: 7,
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: s.active
-                      ? AppTokens.success
-                      : isSelected
-                          ? c.accent
-                          : c.textMuted.withValues(alpha: 0.5),
+                  color: tone.bg(c),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Text(
+                  letter,
+                  style: TextStyle(
+                    color: tone.fg(c),
+                    fontWeight: FontWeight.w700,
+                    fontSize: isCode ? 12 : 15,
+                  ),
                 ),
               ),
-              const SizedBox(width: AppTokens.s8),
+              const SizedBox(width: AppTokens.s12),
               Expanded(
                 child: isRenaming
                     ? TextField(
@@ -388,17 +483,19 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
                             style: TextStyle(
                               color: isSelected ? c.accent : c.textPrimary,
                               fontSize: 14,
-                              fontWeight: isSelected
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                           if (s.folder.isNotEmpty)
-                            Text(s.folder,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    color: c.textMuted, fontSize: 10)),
+                            Text(
+                              s.folder,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: c.textMuted,
+                                fontSize: 12.5,
+                              ),
+                            ),
                         ],
                       ),
               ),
@@ -419,21 +516,29 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
 
   Widget _itemMenu(SessionInfo s, bool isPinned) {
     final c = context.colors;
-    PopupMenuItem<String> item(String value, IconData icon, String label,
-            {Color? color}) =>
-        PopupMenuItem(
-          value: value,
-          height: 42,
-          child: Row(children: [
-            Icon(icon, size: 17, color: color ?? c.textSecondary),
-            const SizedBox(width: AppTokens.s12),
-            Text(label,
-                style: TextStyle(
-                    color: color ?? c.textPrimary,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500)),
-          ]),
-        );
+    PopupMenuItem<String> item(
+      String value,
+      IconData icon,
+      String label, {
+      Color? color,
+    }) => PopupMenuItem(
+      value: value,
+      height: 42,
+      child: Row(
+        children: [
+          Icon(icon, size: 17, color: color ?? c.textSecondary),
+          const SizedBox(width: AppTokens.s12),
+          Text(
+            label,
+            style: TextStyle(
+              color: color ?? c.textPrimary,
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
     return PopupMenuButton<String>(
       tooltip: '',
       padding: EdgeInsets.zero,
@@ -462,15 +567,22 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
         }
       },
       itemBuilder: (_) => [
-        item('pin', isPinned ? Icons.push_pin : Icons.push_pin_outlined,
-            isPinned ? tr('Bỏ ghim', 'Unpin') : tr('Ghim', 'Pin')),
+        item(
+          'pin',
+          isPinned ? Icons.push_pin : Icons.push_pin_outlined,
+          isPinned ? tr('Bỏ ghim', 'Unpin') : tr('Ghim', 'Pin'),
+        ),
         item('rename', Icons.edit_outlined, tr('Đổi tên', 'Rename')),
         item('copy', Icons.copy_outlined, tr('Sao chép ID', 'Copy ID')),
         // The default session is the device's permanent fallback; can't delete.
         if (!s.isDefault) ...[
           const PopupMenuDivider(),
-          item('delete', Icons.delete_outline, tr('Xoá', 'Delete'),
-              color: AppTokens.danger),
+          item(
+            'delete',
+            Icons.delete_outline,
+            tr('Xoá', 'Delete'),
+            color: AppTokens.danger,
+          ),
         ],
       ],
     );
@@ -520,50 +632,78 @@ class _OrganizeMenu extends ConsumerWidget {
       itemBuilder: (ctx) {
         final cc = ctx.colors;
         PopupMenuItem<String> header(String label) => PopupMenuItem(
-              enabled: false,
-              height: 30,
-              child: Text(label.toUpperCase(),
-                  style: TextStyle(
-                    color: cc.textMuted,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.1,
-                  )),
-            );
+          enabled: false,
+          height: 30,
+          child: Text(
+            label.toUpperCase(),
+            style: TextStyle(
+              color: cc.textMuted,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.1,
+            ),
+          ),
+        );
         PopupMenuItem<String> option(
-                String value, IconData icon, String label, bool on) =>
-            PopupMenuItem(
-              value: value,
-              height: 38,
-              child: Row(children: [
-                Icon(icon, size: 16, color: on ? cc.accent : cc.textSecondary),
-                const SizedBox(width: AppTokens.s12),
-                Expanded(
-                  child: Text(label,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        color: on ? cc.accent : cc.textPrimary,
-                        fontWeight: on ? FontWeight.w600 : FontWeight.w400,
-                      )),
+          String value,
+          IconData icon,
+          String label,
+          bool on,
+        ) => PopupMenuItem(
+          value: value,
+          height: 38,
+          child: Row(
+            children: [
+              Icon(icon, size: 16, color: on ? cc.accent : cc.textSecondary),
+              const SizedBox(width: AppTokens.s12),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: on ? cc.accent : cc.textPrimary,
+                    fontWeight: on ? FontWeight.w600 : FontWeight.w400,
+                  ),
                 ),
-                if (on) Icon(Icons.check_rounded, size: 16, color: cc.accent),
-              ]),
-            );
+              ),
+              if (on) Icon(Icons.check_rounded, size: 16, color: cc.accent),
+            ],
+          ),
+        );
         return [
           header(tr('Nhóm theo', 'Group by')),
-          option('g:agent', Icons.smart_toy_outlined, tr('Agent', 'Agent'),
-              groupMode == GroupMode.agent),
-          option('g:date', Icons.schedule_outlined, tr('Ngày', 'Date'),
-              groupMode == GroupMode.date),
-          option('g:none', Icons.menu_rounded, tr('Không', 'None'),
-              groupMode == GroupMode.none),
+          option(
+            'g:agent',
+            Icons.smart_toy_outlined,
+            tr('Agent', 'Agent'),
+            groupMode == GroupMode.agent,
+          ),
+          option(
+            'g:date',
+            Icons.schedule_outlined,
+            tr('Ngày', 'Date'),
+            groupMode == GroupMode.date,
+          ),
+          option(
+            'g:none',
+            Icons.menu_rounded,
+            tr('Không', 'None'),
+            groupMode == GroupMode.none,
+          ),
           const PopupMenuDivider(),
           header(tr('Sắp xếp', 'Sort by')),
-          option('s:updated', Icons.history_rounded,
-              tr('Hoạt động gần đây', 'Recent activity'),
-              sort == SortMode.updated),
-          option('s:name', Icons.sort_by_alpha_rounded, tr('Tên', 'Name'),
-              sort == SortMode.name),
+          option(
+            's:updated',
+            Icons.history_rounded,
+            tr('Hoạt động gần đây', 'Recent activity'),
+            sort == SortMode.updated,
+          ),
+          option(
+            's:name',
+            Icons.sort_by_alpha_rounded,
+            tr('Tên', 'Name'),
+            sort == SortMode.name,
+          ),
         ];
       },
     );

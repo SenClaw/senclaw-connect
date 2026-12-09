@@ -6,6 +6,7 @@ import '../../models/dispatch_models.dart';
 import '../../services/dispatch_api.dart';
 import '../../services/language_service.dart';
 import '../../services/relay_manager.dart';
+import '../../widgets/ui/hub_scaffold.dart';
 import '../../theme/tokens.dart';
 import '../../util/format.dart';
 import '../../widgets/states.dart';
@@ -81,9 +82,8 @@ class _DispatchScreenState extends State<DispatchScreen> {
     final c = context.colors;
     return Scaffold(
       backgroundColor: c.bg,
-      appBar: AppBar(
-        backgroundColor: c.surface,
-        elevation: 0,
+      appBar: hubAwareAppBar(
+        context,
         title: Row(
           children: [
             Text(tr('Điều phối', 'Dispatch'),
