@@ -7,6 +7,7 @@ import '../../services/code_api.dart';
 import '../../services/language_service.dart';
 import '../../services/relay_manager.dart';
 import '../../theme/tokens.dart';
+import '../../widgets/ui/sc_widgets.dart';
 import '../../widgets/markdown_text.dart';
 import '../../widgets/states.dart';
 
@@ -43,24 +44,30 @@ class _CodeSessionScreenState extends State<CodeSessionScreen>
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(widget.session.name,
-                style: TextStyle(color: c.textPrimary, fontSize: 15)),
+                style: TextStyle(
+                    color: c.textPrimary,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600)),
             Text(
               widget.session.workspace,
-              style: TextStyle(color: c.textMuted, fontSize: 10),
+              style: scMono(size: 11.5, color: c.textMuted),
               overflow: TextOverflow.ellipsis,
             ),
           ],
         ),
-        bottom: TabBar(
-          controller: _tabs,
-          indicatorColor: c.accent,
-          labelColor: c.accent,
-          unselectedLabelColor: c.textSecondary,
-          tabs: const [
-            Tab(icon: Icon(Icons.chat_outlined), text: 'Chat'),
-            Tab(icon: Icon(Icons.account_tree_outlined), text: 'Files'),
-            Tab(icon: Icon(Icons.history), text: 'Git'),
-          ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(56),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+            child: AnimatedBuilder(
+              animation: _tabs,
+              builder: (_, _) => ScSegmented(
+                labels: [tr('Hội thoại', 'Chat'), tr('Tệp', 'Files'), 'Git'],
+                index: _tabs.index,
+                onChanged: _tabs.animateTo,
+              ),
+            ),
+          ),
         ),
       ),
       body: Container(
@@ -638,7 +645,7 @@ class _FileViewerState extends State<_FileViewer> {
                                 : _content!,
                             style: TextStyle(
                               color: c.textSecondary,
-                              fontFamily: 'monospace',
+                              fontFamily: AppTokens.fontMono,
                               fontSize: 12,
                               height: 1.4,
                             ),
@@ -843,7 +850,7 @@ class _GitTabState extends State<_GitTab> with AutomaticKeepAliveClientMixin {
                   commit.shortHash,
                   style: TextStyle(
                     color: AppTokens.cyan,
-                    fontFamily: 'monospace',
+                    fontFamily: AppTokens.fontMono,
                     fontSize: 11,
                   ),
                 ),

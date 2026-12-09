@@ -1,19 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:gpt_markdown/gpt_markdown.dart';
+import '../screens/link_view_screen.dart';
+import '../services/language_service.dart';
 import '../theme/tokens.dart';
 import 'widget_card.dart';
 
-/// Lightweight, dependency-free Markdown renderer for agent replies.
-///
-/// Handles the constructs LLM output uses most: fenced code blocks (```),
-/// inline `code`, **bold**, *italic*, `# headings`, and `-`/`*` bullet lists.
-/// Anything it doesn't recognise renders as plain paragraph text, so passing
-/// arbitrary plain text is always safe.
+/// Markdown for agent replies and every other daemon text, on `gpt_markdown`
+/// as the desktop app renders it: headings, lists (numbered, nested, task),
+/// tables, block quotes, links, rules, inline and fenced code, math.
 ///
 /// Fenced blocks tagged `widget` / `chart` / `weather` / `clock` whose body is
 /// valid JSON render as an inline [WidgetCard] instead of a code block — the
 /// channel-side fallback of the `chat:widget` feature, so widgets work purely
-/// from the LLM's text.
+/// from the LLM's text. While a reply is still streaming the fence is open and
+/// its JSON incomplete, so it shows as code until it closes.
 class MarkdownText extends StatelessWidget {
   final String text;
 
@@ -22,191 +23,102 @@ class MarkdownText extends StatelessWidget {
   final Color? color;
   final double fontSize;
 
+  /// Italic body, for reasoning.
+  final bool italic;
+
   const MarkdownText(
     this.text, {
     super.key,
     this.color,
     this.fontSize = 14,
+    this.italic = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final color = this.color ?? context.colors.textPrimary;
-    final blocks = _parseBlocks(text);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final b in blocks) _buildBlock(context, color, b),
-      ],
+    // Task lists draw as Checkboxes, which need a Material directly above;
+    // a transparent one keeps the bubble's own background.
+    final c = context.colors;
+    TextStyle h(double scale, FontWeight w) => TextStyle(
+        fontFamily: AppTokens.fontSans,
+        color: color,
+        fontSize: fontSize * scale,
+        fontWeight: w,
+        height: 1.35);
+    return Material(
+      type: MaterialType.transparency,
+      // Headings sized to the bubble's text, not the package's page-sized
+      // defaults; links, rules and inline code in the app's own colors.
+      child: GptMarkdownTheme(
+        gptThemeData: GptMarkdownThemeData(
+          brightness: Theme.of(context).brightness,
+          h1: h(1.35, FontWeight.w700),
+          h2: h(1.2, FontWeight.w700),
+          h3: h(1.1, FontWeight.w600),
+          h4: h(1, FontWeight.w600),
+          h5: h(1, FontWeight.w600),
+          h6: h(0.95, FontWeight.w600),
+          linkColor: c.accent,
+          linkHoverColor: c.accent,
+          hrLineColor: c.border,
+          highlightColor: c.surfaceAlt,
+        ),
+        child: _markdown(context, color),
+      ),
     );
   }
 
-  Widget _buildBlock(BuildContext context, Color color, _Block b) {
-    switch (b.kind) {
-      case _BlockKind.code:
-        final spec = WidgetCard.tryParseFence(b.lang, b.text);
-        if (spec != null) return WidgetCard(spec: spec);
-        return _CodeBlock(code: b.text, fontSize: fontSize);
-      case _BlockKind.heading:
-        return Padding(
-          padding: const EdgeInsets.only(top: 8, bottom: 2),
-          child: RichText(
-            text: _inlineSpans(
-              b.text,
-              base: TextStyle(
-                color: color,
-                fontSize: fontSize + (b.level == 1 ? 5 : b.level == 2 ? 3 : 1),
-                fontWeight: FontWeight.bold,
-                height: 1.3,
-              ),
-            ),
-          ),
-        );
-      case _BlockKind.bullet:
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('•  ',
-                  style: TextStyle(color: color, fontSize: fontSize, height: 1.4)),
-              Expanded(
-                child: RichText(
-                  text: _inlineSpans(b.text,
-                      base: TextStyle(
-                          color: color, fontSize: fontSize, height: 1.4)),
-                ),
-              ),
-            ],
-          ),
-        );
-      case _BlockKind.paragraph:
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
-          child: RichText(
-            text: _inlineSpans(b.text,
-                base: TextStyle(color: color, fontSize: fontSize, height: 1.4)),
-          ),
-        );
-    }
-  }
-
-  // ── Block parsing ────────────────────────────────────────────────────────
-  List<_Block> _parseBlocks(String src) {
-    final lines = src.replaceAll('\r\n', '\n').split('\n');
-    final blocks = <_Block>[];
-    final para = <String>[];
-
-    void flushPara() {
-      if (para.isNotEmpty) {
-        blocks.add(_Block(_BlockKind.paragraph, para.join('\n').trim()));
-        para.clear();
-      }
-    }
-
-    var i = 0;
-    while (i < lines.length) {
-      final line = lines[i];
-      final trimmed = line.trimLeft();
-
-      if (trimmed.startsWith('```')) {
-        flushPara();
-        final lang = trimmed.substring(3).trim();
-        final buf = <String>[];
-        i++;
-        while (i < lines.length && !lines[i].trimLeft().startsWith('```')) {
-          buf.add(lines[i]);
-          i++;
+  Widget _markdown(BuildContext context, Color color) {
+    return GptMarkdown(
+      text,
+      style: TextStyle(
+        fontFamily: AppTokens.fontSans,
+        color: color,
+        fontSize: fontSize,
+        height: 1.5,
+        fontStyle: italic ? FontStyle.italic : null,
+      ),
+      onLinkTap: (url, _) => openMarkdownLink(context, url),
+      codeBuilder: (ctx, lang, code, closed) {
+        if (closed) {
+          final spec = WidgetCard.tryParseFence(lang, code);
+          if (spec != null) return WidgetCard(spec: spec);
         }
-        i++; // skip closing fence
-        blocks.add(_Block(_BlockKind.code, buf.join('\n'), lang: lang));
-        continue;
-      }
-
-      final heading = RegExp(r'^(#{1,6})\s+(.*)$').firstMatch(trimmed);
-      if (heading != null) {
-        flushPara();
-        blocks.add(_Block(_BlockKind.heading, heading.group(2)!,
-            level: heading.group(1)!.length));
-        i++;
-        continue;
-      }
-
-      final bullet = RegExp(r'^[-*]\s+(.*)$').firstMatch(trimmed);
-      if (bullet != null) {
-        flushPara();
-        blocks.add(_Block(_BlockKind.bullet, bullet.group(1)!));
-        i++;
-        continue;
-      }
-
-      if (trimmed.isEmpty) {
-        flushPara();
-      } else {
-        para.add(line);
-      }
-      i++;
-    }
-    flushPara();
-    if (blocks.isEmpty) blocks.add(_Block(_BlockKind.paragraph, src.trim()));
-    return blocks;
-  }
-
-  // ── Inline parsing (`code`, **bold**, *italic*) ────────────────────────────
-  TextSpan _inlineSpans(String text, {required TextStyle base}) {
-    final spans = <TextSpan>[];
-    final pattern = RegExp(r'(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*]+\*)');
-    var last = 0;
-    for (final m in pattern.allMatches(text)) {
-      if (m.start > last) {
-        spans.add(TextSpan(text: text.substring(last, m.start), style: base));
-      }
-      final tok = m.group(0)!;
-      if (tok.startsWith('`')) {
-        spans.add(TextSpan(
-          text: tok.substring(1, tok.length - 1),
-          style: base.copyWith(
-            fontFamily: 'monospace',
-            backgroundColor: AppTokens.cyan.withValues(alpha: 0.12),
-            color: AppTokens.cyan,
-          ),
-        ));
-      } else if (tok.startsWith('**')) {
-        spans.add(TextSpan(
-          text: tok.substring(2, tok.length - 2),
-          style: base.copyWith(fontWeight: FontWeight.bold),
-        ));
-      } else {
-        spans.add(TextSpan(
-          text: tok.substring(1, tok.length - 1),
-          style: base.copyWith(fontStyle: FontStyle.italic),
-        ));
-      }
-      last = m.end;
-    }
-    if (last < text.length) {
-      spans.add(TextSpan(text: text.substring(last), style: base));
-    }
-    return TextSpan(children: spans, style: base);
+        return MarkdownCodeBlock(lang: lang, code: code, fontSize: fontSize);
+      },
+    );
   }
 }
 
-enum _BlockKind { paragraph, heading, bullet, code }
+/// Open a link from a reply in the in-app viewer. Only web links open; any
+/// other scheme (a file path, an app deep link) is copied instead, since the
+/// phone has nothing that could honor it.
+void openMarkdownLink(BuildContext context, String url) {
+  final raw = url.trim();
+  var uri = Uri.tryParse(raw);
+  if (uri != null && !uri.hasScheme && raw.startsWith('www.')) {
+    uri = Uri.tryParse('https://$raw');
+  }
+  if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+    Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => LinkViewScreen(url: uri.toString())));
+    return;
+  }
+  Clipboard.setData(ClipboardData(text: raw));
+  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(tr('Đã chép liên kết', 'Link copied'))));
+}
 
-class _Block {
-  final _BlockKind kind;
-  final String text;
-  final int level;
-
-  /// Fence info string (language tag) for code blocks; empty otherwise.
+/// A fenced code block: the language and a copy button on a header line, the
+/// code below in mono. Long lines scroll sideways instead of overflowing the
+/// bubble.
+class MarkdownCodeBlock extends StatelessWidget {
+  const MarkdownCodeBlock(
+      {super.key, required this.lang, required this.code, this.fontSize = 14});
   final String lang;
-  _Block(this.kind, this.text, {this.level = 1, this.lang = ''});
-}
-
-class _CodeBlock extends StatelessWidget {
   final String code;
   final double fontSize;
-  const _CodeBlock({required this.code, required this.fontSize});
 
   @override
   Widget build(BuildContext context) {
@@ -214,34 +126,58 @@ class _CodeBlock extends StatelessWidget {
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.symmetric(vertical: 6),
-      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: c.surfaceAlt,
+        color: c.bg,
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: c.border),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: SelectableText(
-                code,
-                style: TextStyle(
-                  color: c.textSecondary,
-                  fontFamily: 'monospace',
-                  fontSize: fontSize - 1,
-                  height: 1.4,
-                ),
+          Container(
+            height: 32,
+            padding: const EdgeInsets.only(left: 10),
+            decoration:
+                BoxDecoration(border: Border(bottom: BorderSide(color: c.border))),
+            child: Row(children: [
+              Expanded(
+                child: Text(lang.trim(),
+                    style: TextStyle(
+                        fontFamily: AppTokens.fontMono,
+                        fontSize: 11.5,
+                        color: c.textMuted)),
               ),
-            ),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  foregroundColor: c.textSecondary,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  minimumSize: const Size(44, 32),
+                  textStyle: const TextStyle(
+                      fontFamily: AppTokens.fontSans, fontSize: 11.5),
+                ),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: code));
+                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+                      content: Text(tr('Đã chép code', 'Code copied'))));
+                },
+                icon: const Icon(Icons.copy, size: 13),
+                label: Text(tr('Chép', 'Copy')),
+              ),
+            ]),
           ),
-          InkWell(
-            onTap: () => Clipboard.setData(ClipboardData(text: code)),
-            child: Padding(
-              padding: const EdgeInsets.only(left: 4, top: 2),
-              child: Icon(Icons.copy, size: 14, color: c.textMuted),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.all(10),
+            child: SelectableText(
+              code,
+              style: TextStyle(
+                color: c.textPrimary,
+                fontFamily: AppTokens.fontMono,
+                fontSize: fontSize - 2.5,
+                height: 1.5,
+                fontFeatures: AppTokens.monoFeatures,
+              ),
             ),
           ),
         ],

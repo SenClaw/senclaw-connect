@@ -411,7 +411,7 @@ class _PatternRunScreenState extends State<PatternRunScreen> {
                   style: TextStyle(
                       color: c.textSecondary,
                       fontSize: 12,
-                      fontFamily: 'monospace'),
+                      fontFamily: AppTokens.fontMono),
                 )
               : MarkdownText(body),
         ),
@@ -443,7 +443,7 @@ class _PatternRunScreenState extends State<PatternRunScreen> {
             SelectableText(
               f.system,
               style: TextStyle(
-                  color: c.textSecondary, fontSize: 12, fontFamily: 'monospace'),
+                  color: c.textSecondary, fontSize: 12, fontFamily: AppTokens.fontMono),
             ),
             if (f.user != null && f.user!.isNotEmpty) ...[
               const SizedBox(height: 18),
@@ -456,7 +456,7 @@ class _PatternRunScreenState extends State<PatternRunScreen> {
                 style: TextStyle(
                     color: c.textSecondary,
                     fontSize: 12,
-                    fontFamily: 'monospace'),
+                    fontFamily: AppTokens.fontMono),
               ),
             ],
             const SizedBox(height: 18),

@@ -88,7 +88,7 @@ class ConnectionQRScreen extends StatelessWidget {
                     style: TextStyle(
                       color: c.textMuted,
                       fontSize: 10,
-                      fontFamily: 'monospace',
+                      fontFamily: AppTokens.fontMono,
                     ),
                     textAlign: TextAlign.center,
                     maxLines: 2,

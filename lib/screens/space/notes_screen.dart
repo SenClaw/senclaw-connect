@@ -5,6 +5,9 @@ import '../../services/language_service.dart';
 import '../../services/space_api.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/states.dart';
+import '../../widgets/ui/hub_scaffold.dart';
+import '../../util/format.dart';
+import '../../widgets/ui/sc_widgets.dart';
 import 'space_page.dart';
 
 /// Standalone Space surfaces. Space is no longer a tabbed container — each
@@ -134,12 +137,7 @@ class _NotesTabState extends State<_NotesTab>
     final c = context.colors;
     return Scaffold(
       backgroundColor: Colors.transparent,
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => _edit(),
-        backgroundColor: c.accent,
-        foregroundColor: const Color(0xFF0A0A17),
-        child: const Icon(Icons.add),
-      ),
+      floatingActionButton: hubCreateFab(context, onPressed: _edit),
       body: Column(
         children: [
           Padding(
@@ -202,8 +200,14 @@ class _NotesTabState extends State<_NotesTab>
 
   Widget _noteCard(SpaceNote n) {
     final c = context.colors;
+    // updated_at is unix ms on current daemons, seconds on older ones.
+    final at = n.updatedAt == 0
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(
+            n.updatedAt < 100000000000 ? n.updatedAt * 1000 : n.updatedAt);
     return Card(
-      color: c.surfaceAlt,
+      color: c.surface,
+      elevation: 0,
       margin: const EdgeInsets.only(bottom: 10),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
@@ -258,6 +262,10 @@ class _NotesTabState extends State<_NotesTab>
                         ))
                     .toList(),
               ),
+            ],
+            if (at != null) ...[
+              const SizedBox(height: 6),
+              Text(dayTimeLabel(at), style: scMono(size: 11, color: c.textMuted)),
             ],
           ],
         ),

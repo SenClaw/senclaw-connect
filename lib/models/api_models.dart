@@ -86,7 +86,14 @@ class ApiException implements Exception {
   final int status;
   final String message;
 
-  const ApiException(this.status, this.message);
+  /// What the daemon said this device lacks (`write:space`, `admin:mcp`),
+  /// on a 403 from the channel's access level.
+  final String? scope;
+
+  const ApiException(this.status, this.message, {this.scope});
+
+  /// Refused by this device's access level rather than failed.
+  bool get forbidden => status == 403 && scope != null;
 
   @override
   String toString() => 'ApiException($status): $message';

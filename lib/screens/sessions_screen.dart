@@ -6,11 +6,14 @@ import '../core/shell_tab.dart';
 import '../widgets/ui/sc_widgets.dart';
 import '../core/prefs.dart';
 import '../models/session_model.dart';
+import '../services/chat_api.dart';
+import '../services/pending_interactions.dart';
 import '../services/relay_manager.dart';
 import '../services/sessions_provider.dart';
 import '../services/language_service.dart';
 import '../theme/tokens.dart';
 import 'agent_select_screen.dart';
+import 'other_chat_screen.dart';
 
 /// Full session manager, ported from the desktop `SessionList`: New Session,
 /// Pinned section, group-by/sort, collapsible buckets, and per-item
@@ -27,8 +30,10 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
   String? _renaming;
   final _renameCtrl = TextEditingController();
   String _query = '';
-  // 0 = all, 1 = chat, 2 = code.
+  // 0 = all, 1 = running, 2 = chat, 3 = code.
   int _type = 0;
+  // jid → agent state ('processing' while the agent works).
+  Map<String, String> _states = const {};
 
   @override
   void initState() {
@@ -36,10 +41,26 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
     _collapsed = ref.read(prefsHelperProvider).stringSet(kCollapsedKey);
     // Make sure the list is fresh when the screen opens.
     ref.read(sessionsProvider.notifier).refresh();
+    _loadStates();
+    PendingInteractions.instance.addListener(_onPending);
   }
+
+  void _onPending() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _loadStates() async {
+    try {
+      final st = await ChatApi().fetchAgentStates();
+      if (mounted) setState(() => _states = st);
+    } catch (_) {}
+  }
+
+  bool _busy(SessionInfo s) => (_states[s.jid] ?? '') == 'processing';
 
   @override
   void dispose() {
+    PendingInteractions.instance.removeListener(_onPending);
     _renameCtrl.dispose();
     super.dispose();
   }
@@ -54,6 +75,12 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
   /// Open [s]: mark it active server-side, record it as the UI selection, and
   /// pop back to the chat.
   void _open(SessionInfo s) {
+    if (s.readOnly) {
+      Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => OtherChatScreen(session: s),
+      ));
+      return;
+    }
     ref.read(sessionsProvider.notifier).select(s.jid, folder: s.folder);
     ref.read(selectedSessionJidProvider.notifier).state = s.jid;
     ref.read(shellTabProvider.notifier).state = ShellTab.chat;
@@ -99,6 +126,9 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
   }
 
   (String, String) _bucket(SessionInfo s, GroupMode mode, int ts) {
+    if (s.readOnly) {
+      return ('other-${s.source}', otherChatSourceLabel(s.source));
+    }
     if (mode == GroupMode.agent) {
       final f = s.folder.isEmpty ? '(none)' : s.folder;
       return (f, f);
@@ -125,6 +155,9 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
     'past7': 2,
     'past30': 3,
     'older': 4,
+    'other-web': 5,
+    'other-app': 6,
+    'other-channel': 7,
   };
 
   @override
@@ -136,8 +169,9 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
     final hasCode = all.any((s) => s.groupType == 'code');
     final q = _query.trim().toLowerCase();
     final sessions = all.where((s) {
-      if (_type == 1 && s.groupType == 'code') return false;
-      if (_type == 2 && s.groupType != 'code') return false;
+      if (_type == 1 && !_busy(s)) return false;
+      if (_type == 2 && s.groupType == 'code') return false;
+      if (_type == 3 && s.groupType != 'code') return false;
       return q.isEmpty ||
           s.title.toLowerCase().contains(q) ||
           s.folder.toLowerCase().contains(q);
@@ -235,6 +269,8 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
               child: ScChipBar(
                 labels: [
                   tr('Tất cả ${all.length}', 'All ${all.length}'),
+                  tr('Đang chạy ${all.where(_busy).length}',
+                      'Running ${all.where(_busy).length}'),
                   'Chat',
                   if (hasCode) 'Code',
                 ],
@@ -409,9 +445,10 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
     final isPinned = pinned.contains(s.jid);
 
     final isCode = s.groupType == 'code';
+    final title = s.readOnly ? otherChatTitle(s) : s.title;
     final letter = isCode
         ? '</>'
-        : (s.title.isNotEmpty ? s.title.characters.first.toUpperCase() : '?');
+        : (title.isNotEmpty ? title.characters.first.toUpperCase() : '?');
     final tone = isCode
         ? ScTone.ok
         : (s.active ? ScTone.accent : ScTone.purple);
@@ -477,11 +514,11 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            s.title,
+                            title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: isSelected ? c.accent : c.textPrimary,
+                              color: c.textPrimary,
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
                             ),
@@ -500,9 +537,23 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
                       ),
               ),
               if (!isRenaming) ...[
-                Text(
-                  _relTime(_ts(s)),
-                  style: TextStyle(color: c.textMuted, fontSize: 11),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      _relTime(_ts(s)),
+                      style: scMono(size: 11, color: c.textMuted),
+                    ),
+                    if (PendingInteractions.instance.waitsOn(s.jid)) ...[
+                      const SizedBox(height: 4),
+                      ScPill(tr('chờ bạn', 'needs you'),
+                          tone: ScTone.warning, small: true),
+                    ] else if (_busy(s)) ...[
+                      const SizedBox(height: 4),
+                      const ScStatusDot(tone: ScTone.accent),
+                    ],
+                  ],
                 ),
                 const SizedBox(width: AppTokens.s4),
               ],
@@ -572,10 +623,11 @@ class _SessionsScreenState extends ConsumerState<SessionsScreen> {
           isPinned ? Icons.push_pin : Icons.push_pin_outlined,
           isPinned ? tr('Bỏ ghim', 'Unpin') : tr('Ghim', 'Pin'),
         ),
-        item('rename', Icons.edit_outlined, tr('Đổi tên', 'Rename')),
+        if (!s.readOnly)
+          item('rename', Icons.edit_outlined, tr('Đổi tên', 'Rename')),
         item('copy', Icons.copy_outlined, tr('Sao chép ID', 'Copy ID')),
         // The default session is the device's permanent fallback; can't delete.
-        if (!s.isDefault) ...[
+        if (!s.isDefault && !s.readOnly) ...[
           const PopupMenuDivider(),
           item(
             'delete',

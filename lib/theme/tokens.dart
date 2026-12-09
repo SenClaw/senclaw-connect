@@ -41,8 +41,13 @@ class AppTokens {
   // ── Control sizing (antd controlHeight = 32; touch targets a bit taller) ─
   static const double controlHeight = 36;
 
-  // antd default font stack (no bundled font; resolved in AppTheme fallback).
-  static const String fontMono = 'SFMono-Regular';
+  // Bundled typefaces of the mobile design (pubspec `fonts:`).
+  static const String fontSans = 'BeVietnamPro';
+  static const String fontMono = 'JetBrainsMono';
+
+  /// Code shows the characters it has: JetBrains Mono would otherwise draw
+  /// `=>` and `!=` as single arrow and inequality glyphs.
+  static const List<FontFeature> monoFeatures = [FontFeature.disable('calt')];
 }
 
 /// Resolved per-brightness color roles, mapped to antd v5 neutral tokens.
@@ -78,8 +83,8 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.bubbleAgent,
   });
 
-  // Dark = antd darkAlgorithm with the web's custom bg (#0D0D1F) + 85/65/45%
-  // white text and ~5% white borders/containers.
+  // Dark = the mobile design canvas: bg #0D0D1F, 88/72/58% white text and
+  // ~8% white borders.
   static const AppColors dark = AppColors(
     bg: Color(0xFF0D0D1F),
     surface: Color(0xFF17182B),
@@ -87,9 +92,9 @@ class AppColors extends ThemeExtension<AppColors> {
     sidebar: Color(0xFF0A0A17),
     border: Color(0x14FFFFFF), // ~8% white
     borderStrong: Color(0x2EFFFFFF),
-    textPrimary: Color(0xD9FFFFFF), // 85%
-    textSecondary: Color(0xA6FFFFFF), // 65%
-    textMuted: Color(0x73FFFFFF), // 45%
+    textPrimary: Color(0xE0FFFFFF), // 88%
+    textSecondary: Color(0xB8FFFFFF), // 72%
+    textMuted: Color(0x94FFFFFF), // 58%
     accent: AppTokens.brand,
     accentSoft: Color(0x265BBFE8),
     bubbleUser: Color(0xFF15324A),

@@ -20,7 +20,7 @@ List<Map<String, dynamic>> jsonMaps(dynamic v) => (v is List ? v : const [])
 class CachedMessage {
   final String id;
   final int ts;
-  final String role; // 'user' | 'agent'
+  final String role; // 'user' | 'agent' | 'tool' (content = the step's JSON)
   final String content;
   final String sender;
   final bool isFromMe;
@@ -61,7 +61,7 @@ class CachedMessage {
 /// history) so screens render instantly from disk and only deltas travel
 /// over the slow relay tunnel.
 ///
-/// Sync cursor semantics: `meta['cursor:<jid>']` holds the max daemon-parsed
+/// Sync cursor semantics: `meta['cursor2:<jid>']` holds the max daemon-parsed
 /// epoch-ms `ts` ever stored for that jid from a REST delta fetch. The next
 /// delta fetch asks the daemon for messages with `ts > cursor` only.
 ///
@@ -234,7 +234,7 @@ class LocalCache {
     if (db == null) return;
     try {
       await db.delete('messages', where: 'jid = ?', whereArgs: [jid]);
-      await db.delete('meta', where: 'key = ?', whereArgs: ['cursor:$jid']);
+      await db.delete('meta', where: 'key = ?', whereArgs: ['$_cursorKey$jid']);
     } catch (e) {
       Log.e('[LocalCache] clearMessages failed: $e');
     }
@@ -339,6 +339,11 @@ class LocalCache {
   // ── Sync cursors (meta) ───────────────────────────────────────────────────
 
   /// Max server-side `ts` (epoch ms) already synced for [jid]; 0 = never.
+  /// Bumped when history started carrying tool steps: a cursor saved before
+  /// then sits past steps never fetched, so each chat syncs once from zero
+  /// (rows dedupe by id).
+  static const _cursorKey = 'cursor2:';
+
   Future<int> getSyncCursor(String jid) async {
     final db = await _open();
     if (db == null) return 0;
@@ -347,7 +352,7 @@ class LocalCache {
         'meta',
         columns: ['value'],
         where: 'key = ?',
-        whereArgs: ['cursor:$jid'],
+        whereArgs: ['$_cursorKey$jid'],
       );
       if (rows.isEmpty) return 0;
       return int.tryParse((rows.first['value'] ?? '').toString()) ?? 0;
@@ -363,7 +368,7 @@ class LocalCache {
     try {
       await db.insert(
         'meta',
-        {'key': 'cursor:$jid', 'value': '$ts'},
+        {'key': '$_cursorKey$jid', 'value': '$ts'},
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
     } catch (e) {

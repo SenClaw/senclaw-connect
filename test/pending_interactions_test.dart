@@ -30,4 +30,13 @@ void main() {
     expect(store.items, isEmpty);
     expect(notified, 1);
   });
+
+  test('knows which session a request waits on', () {
+    store.add('question', 'q2', {}, chatJid: 'app:c:user:a');
+    store.add('permission', 'r2', {});
+    expect(store.waitsOn('app:c:user:a'), isTrue);
+    expect(store.waitsOn('app:c:user:b'), isFalse);
+    store.resolve('q2');
+    expect(store.waitsOn('app:c:user:a'), isFalse);
+  });
 }

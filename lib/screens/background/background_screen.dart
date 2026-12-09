@@ -220,12 +220,8 @@ class _BackgroundScreenState extends State<BackgroundScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => _showQuickDialog(context),
-        backgroundColor: c.accent,
-        foregroundColor: const Color(0xFF0A0A17),
-        child: const Icon(Icons.bolt),
-      ),
+      floatingActionButton: hubCreateFab(context,
+          onPressed: _openQuickDialog, icon: Icons.bolt),
       body: _buildBody(),
     );
   }
@@ -453,6 +449,8 @@ class _BackgroundScreenState extends State<BackgroundScreen> {
       ),
     );
   }
+
+  void _openQuickDialog() => _showQuickDialog(context);
 
   void _showQuickDialog(BuildContext context) async {
     final created = await showDialog<bool>(

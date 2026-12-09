@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'api_client.dart';
+import 'tool_activity.dart';
 
 /// One row of `GET /api/chat/history` — a server-authoritative message with
 /// the daemon-parsed epoch-ms [ts] used as the incremental-sync cursor.
@@ -9,7 +12,10 @@ class ChatHistoryEntry {
   final int ts;
   final bool isFromMe;
   final bool isBotReply;
-  final String role; // 'user' | 'agent'
+  final String role; // 'user' | 'agent' | 'tool'
+
+  /// For a `tool` row: the step, as a live `tool:execution` event carries it.
+  final ToolStep? step;
 
   const ChatHistoryEntry({
     required this.id,
@@ -19,18 +25,48 @@ class ChatHistoryEntry {
     required this.isFromMe,
     required this.isBotReply,
     required this.role,
+    this.step,
   });
 
-  factory ChatHistoryEntry.fromJson(Map<String, dynamic> json) =>
-      ChatHistoryEntry(
+  /// A tool row is cached as its JSON, so the cache needs no step columns.
+  static String encodeTool(Map<String, dynamic> json) => jsonEncode(json);
+
+  /// The step a cached or fetched tool row holds, or null if it is not one.
+  static ToolStep? stepOf(String role, String content) {
+    if (role != 'tool') return null;
+    try {
+      final m = jsonDecode(content);
+      return m is Map ? ToolStep.fromEvent(m.cast<String, dynamic>()) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  factory ChatHistoryEntry.fromJson(Map<String, dynamic> json) {
+    final role = (json['role'] ?? '').toString();
+    if (role == 'tool') {
+      final content = encodeTool(json);
+      return ChatHistoryEntry(
         id: (json['id'] ?? '').toString(),
-        sender: (json['sender'] ?? '').toString(),
-        content: (json['content'] ?? '').toString(),
+        sender: '',
+        content: content,
         ts: (json['ts'] as num?)?.toInt() ?? 0,
-        isFromMe: json['isFromMe'] == true,
-        isBotReply: json['isBotReply'] == true,
-        role: (json['role'] ?? '').toString() == 'agent' ? 'agent' : 'user',
+        isFromMe: false,
+        isBotReply: false,
+        role: 'tool',
+        step: stepOf('tool', content),
       );
+    }
+    return ChatHistoryEntry(
+      id: (json['id'] ?? '').toString(),
+      sender: (json['sender'] ?? '').toString(),
+      content: (json['content'] ?? '').toString(),
+      ts: (json['ts'] as num?)?.toInt() ?? 0,
+      isFromMe: json['isFromMe'] == true,
+      isBotReply: json['isBotReply'] == true,
+      role: role == 'agent' ? 'agent' : 'user',
+    );
+  }
 }
 
 /// Resolves pending agent interactions (tool-permission requests, ask-question
@@ -41,16 +77,20 @@ class ChatApi {
   final _api = ApiClient();
 
   /// Messages strictly newer than [afterTs] (epoch ms) for [jid], oldest →
-  /// newest. Pass 0 for a full (capped) fetch.
+  /// newest. Pass 0 for a full (capped) fetch. [includeTools] also returns
+  /// the chat's tool steps as `tool` rows (a daemon that predates it returns
+  /// messages only); leave it off where rows are read as messages.
   Future<List<ChatHistoryEntry>> fetchHistoryAfter(
     String jid,
     int afterTs, {
     int limit = 200,
+    bool includeTools = false,
   }) async {
     final path = ApiClient.withQuery('/api/chat/history', {
       'jid': jid,
       'after_ts': afterTs,
       'limit': limit,
+      if (includeTools) 'include_tools': 1,
     });
     final obj = await _api.getObject(path);
     return ((obj['messages'] as List?) ?? const [])
@@ -68,6 +108,17 @@ class ChatApi {
     if (states is! Map) return const {};
     return states.map((k, v) => MapEntry(k.toString(), (v ?? '').toString()));
   }
+
+  /// Send [text] into someone else's chat (a web or desktop session) — the
+  /// level must allow writing into every chat.
+  Future<void> sendToChat(String jid, String text) => _api.post(
+      '/api/chats/${Uri.encodeComponent(jid)}/message',
+      body: {'text': text});
+
+  /// Tell the daemon which other chat this device has open, so its live
+  /// events (tool steps, replies) reach the phone; null when it closes.
+  Future<void> watchChat(String? jid) =>
+      _api.post('/api/relay/watch', body: {'jid': jid});
 
   Future<void> respondPermission(String requestId, String optionKey) =>
       _api.post('/api/chat/permission/respond',

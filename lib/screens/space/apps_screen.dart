@@ -5,6 +5,8 @@ import '../../services/language_service.dart';
 import '../../services/space_api.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/states.dart';
+import '../../widgets/ui/hub_scaffold.dart';
+import '../../widgets/ui/sc_widgets.dart';
 import 'space_page.dart';
 import 'app_webview_screen.dart';
 
@@ -29,6 +31,9 @@ class _AppsTabState extends State<_AppsTab>
   final _api = SpaceApi();
   List<SpaceApp> _apps = [];
   Map<String, AppUpdateStatus> _updates = {};
+
+  /// Process state by app id; empty when the daemon cannot say.
+  Map<String, SpaceAppRuntime> _runtime = {};
   String? _updatingId;
   bool _loading = true;
   String? _error;
@@ -69,6 +74,7 @@ class _AppsTabState extends State<_AppsTab>
         _loading = false;
       });
       _checkUpdates();
+      _loadRuntime();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -157,6 +163,39 @@ class _AppsTabState extends State<_AppsTab>
     ));
   }
 
+  Future<void> _loadRuntime() async {
+    try {
+      final r = await _api.appStatuses();
+      if (mounted) setState(() => _runtime = r);
+    } catch (_) {/* an older daemon: group by the enabled flag */}
+  }
+
+  /// Running means a live process (or an app the daemon serves itself).
+  /// Without a status answer, fall back to the enabled flag.
+  bool _isRunning(SpaceApp a) => _runtime[a.id]?.running ?? a.enabled;
+
+  Future<void> _setRunning(SpaceApp a, bool run) async {
+    final m = ScaffoldMessenger.of(context);
+    try {
+      String note = '';
+      if (run) {
+        await _api.startApp(a.id);
+      } else {
+        note = await _api.stopApp(a.id);
+      }
+      await _loadRuntime();
+      m.showSnackBar(SnackBar(
+          content: Text(run
+              ? tr('Đã bật ${a.name}', 'Started ${a.name}')
+              : (note.isNotEmpty
+                  ? note
+                  : tr('Đã tắt ${a.name}', 'Stopped ${a.name}')))));
+    } catch (e) {
+      // The daemon's reason (a failed start carries the app's log tail).
+      m.showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
   Future<void> _restart(SpaceApp a) async {
     try {
       await _api.restartApp(a.id);
@@ -236,7 +275,7 @@ class _AppsTabState extends State<_AppsTab>
                       logs.isEmpty ? tr('(trống)', '(empty)') : logs,
                       style: TextStyle(
                           color: c.textSecondary,
-                          fontFamily: 'monospace',
+                          fontFamily: AppTokens.fontMono,
                           fontSize: 12),
                     ),
                   ),
@@ -257,15 +296,9 @@ class _AppsTabState extends State<_AppsTab>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final c = context.colors;
     return Scaffold(
       backgroundColor: Colors.transparent,
-      floatingActionButton: FloatingActionButton(
-        onPressed: _register,
-        backgroundColor: c.accent,
-        foregroundColor: const Color(0xFF0A0A17),
-        child: const Icon(Icons.add),
-      ),
+      floatingActionButton: hubCreateFab(context, onPressed: _register),
       body: _buildBody(),
     );
   }
@@ -284,110 +317,186 @@ class _AppsTabState extends State<_AppsTab>
             'Tap + to add an app from a manifest URL'),
       );
     }
+    final running = _apps.where(_isRunning).toList();
+    final installed = _apps.where((a) => !_isRunning(a)).toList();
     return RefreshIndicator(
       onRefresh: _load,
       color: c.accent,
       backgroundColor: c.surface,
-      child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
-        itemCount: _apps.length,
-        itemBuilder: (ctx, i) {
-          final a = _apps[i];
-          final upd = _updates[a.id];
-          return Card(
-            color: c.surfaceAlt,
-            margin: const EdgeInsets.only(bottom: 8),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(color: c.border),
-            ),
-            child: ListTile(
-              leading: Text(a.icon, style: const TextStyle(fontSize: 24)),
-              title: Row(
-                children: [
-                  Flexible(
-                    child: Text(a.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            color: a.enabled ? c.textPrimary : c.textMuted,
-                            fontWeight: FontWeight.w600)),
-                  ),
-                  if (_updatingId == a.id) ...[
-                    const SizedBox(width: 8),
-                    const SizedBox(
-                        width: 13,
-                        height: 13,
-                        child: CircularProgressIndicator(strokeWidth: 2)),
-                  ] else if (upd?.hasUpdate ?? false) ...[
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 6, vertical: 1),
-                      decoration: BoxDecoration(
-                        color: AppTokens.warning.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(
-                            color:
-                                AppTokens.warning.withValues(alpha: 0.5)),
-                      ),
-                      child: Text(
-                        '${upd!.installed ?? '?'} → ${upd.latest}',
-                        style: const TextStyle(
-                            color: AppTokens.warning, fontSize: 10),
-                      ),
-                    ),
-                  ],
-                ],
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: [
+          if (running.isNotEmpty) ...[
+            ScGroupLabel(tr('Đang chạy', 'Running')),
+            _grid([for (final a in running) _tile(a)]),
+            const SizedBox(height: 12),
+          ],
+          ScGroupLabel(tr('Đã cài', 'Installed')),
+          _grid([
+            for (final a in installed) _tile(a),
+            _addTile(),
+          ]),
+        ],
+      ),
+    );
+  }
+
+  Widget _grid(List<Widget> tiles) => GridView.count(
+        crossAxisCount: 4,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        mainAxisSpacing: 16,
+        crossAxisSpacing: 8,
+        childAspectRatio: 0.78,
+        children: tiles,
+      );
+
+  /// Icon tile: the manifest's emoji or initial on a tinted 60×60 square,
+  /// name below. Tap opens; long-press lists the other actions.
+  Widget _tile(SpaceApp a) {
+    final c = context.colors;
+    final upd = _updates[a.id];
+    final on = _isRunning(a);
+    final tone = on
+        ? const [ScTone.accent, ScTone.warning, ScTone.ok, ScTone.purple][
+            a.name.hashCode.abs() % 4]
+        : ScTone.neutral;
+    final emoji = a.icon.runes.any((r) => r > 0x2000);
+    return Semantics(
+      button: true,
+      label: a.name,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        // A stopped server app has nothing to show yet: offer Start first.
+        onTap: () => (_runtime[a.id]?.canStartStop ?? false) &&
+                !_runtime[a.id]!.running
+            ? _actions(a)
+            : _openApp(a),
+        onLongPress: () => _actions(a),
+        child: Column(children: [
+          Stack(clipBehavior: Clip.none, children: [
+            Container(
+              width: 60,
+              height: 60,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: on ? tone.bg(c) : c.surfaceAlt,
+                borderRadius: BorderRadius.circular(16),
               ),
+              child: Text(
+                emoji
+                    ? a.icon
+                    : (a.name.isEmpty
+                        ? '?'
+                        : a.name.characters.first.toUpperCase()),
+                style: TextStyle(
+                    color: on ? tone.fg(c) : c.textSecondary,
+                    fontSize: emoji ? 26 : 20,
+                    fontWeight: FontWeight.w700),
+              ),
+            ),
+            if (_updatingId == a.id)
+              const Positioned(
+                right: -4,
+                top: -4,
+                child: SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2)),
+              )
+            else if (upd?.hasUpdate ?? false)
+              const Positioned(
+                  right: -2, top: -2, child: ScStatusDot(tone: ScTone.warning, size: 10)),
+          ]),
+          const SizedBox(height: 6),
+          Text(a.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  color: on ? c.textPrimary : c.textSecondary,
+                  fontSize: 12)),
+        ]),
+      ),
+    );
+  }
+
+  Widget _addTile() {
+    final c = context.colors;
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: _register,
+      child: Column(children: [
+        Container(
+          width: 60,
+          height: 60,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+                color: c.textPrimary.withValues(alpha: 0.2), width: 1.5),
+          ),
+          child: Icon(Icons.add, color: c.textSecondary),
+        ),
+        const SizedBox(height: 6),
+        Text(tr('Thêm', 'Add'),
+            style: TextStyle(color: c.textMuted, fontSize: 12)),
+      ]),
+    );
+  }
+
+  Future<void> _actions(SpaceApp a) async {
+    final c = context.colors;
+    final upd = _updates[a.id];
+    final rt = _runtime[a.id];
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: c.surface,
+      builder: (ctx) {
+        Widget item(String value, IconData icon, String label, {Color? color}) =>
+            ListTile(
+              leading: Icon(icon, color: color ?? c.textSecondary),
+              title: Text(label, style: TextStyle(color: color ?? c.textPrimary)),
+              onTap: () => Navigator.pop(ctx, value),
+            );
+        return SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ListTile(
+              title: Text(a.name,
+                  style: TextStyle(
+                      color: c.textPrimary, fontWeight: FontWeight.w600)),
               subtitle: a.description.isEmpty
                   ? null
                   : Text(a.description,
-                      style: TextStyle(
-                          color: c.textMuted, fontSize: 12),
                       maxLines: 2,
-                      overflow: TextOverflow.ellipsis),
-              trailing: PopupMenuButton<String>(
-                color: c.surface,
-                icon: Icon(Icons.more_vert, color: c.textSecondary),
-                onSelected: (v) {
-                  if (v == 'open') _openApp(a);
-                  if (v == 'update') _update(a);
-                  if (v == 'restart') _restart(a);
-                  if (v == 'logs') _logs(a);
-                  if (v == 'delete') _delete(a);
-                },
-                itemBuilder: (_) => [
-                  PopupMenuItem(
-                      value: 'open',
-                      child: Text(tr('Mở', 'Open'),
-                          style: TextStyle(color: c.textPrimary))),
-                  if (upd?.hasUpdate ?? false)
-                    PopupMenuItem(
-                        value: 'update',
-                        child: Text(
-                            tr('Cập nhật lên ${upd!.latest}',
-                                'Update to ${upd.latest}'),
-                            style: TextStyle(color: c.accent))),
-                  PopupMenuItem(
-                      value: 'restart',
-                      child: Text(tr('Khởi động lại', 'Restart'),
-                          style: TextStyle(color: c.textPrimary))),
-                  PopupMenuItem(
-                      value: 'logs',
-                      child: Text(tr('Xem log', 'View logs'),
-                          style: TextStyle(color: c.textPrimary))),
-                  PopupMenuItem(
-                      value: 'delete',
-                      child: Text(tr('Gỡ', 'Remove'),
-                          style: const TextStyle(color: AppTokens.danger))),
-                ],
-              ),
-              onTap: () => _openApp(a),
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: c.textMuted, fontSize: 12)),
             ),
-          );
-        },
-      ),
+            item('open', Icons.open_in_new, tr('Mở', 'Open')),
+            if (rt?.canStartStop ?? false)
+              rt!.running
+                  ? item('stop', Icons.stop_circle_outlined, tr('Tắt', 'Stop'))
+                  : item('start', Icons.play_circle_outline, tr('Bật', 'Start'),
+                      color: c.accent),
+            if (upd?.hasUpdate ?? false)
+              item('update', Icons.system_update_alt,
+                  tr('Cập nhật ${upd!.installed ?? '?'} → ${upd.latest}',
+                      'Update ${upd.installed ?? '?'} → ${upd.latest}'),
+                  color: c.accent),
+            item('restart', Icons.restart_alt, tr('Khởi động lại', 'Restart')),
+            item('logs', Icons.article_outlined, tr('Xem log', 'View logs')),
+            item('delete', Icons.delete_outline, tr('Gỡ', 'Remove'),
+                color: AppTokens.danger),
+          ]),
+        );
+      },
     );
+    if (v == 'open') _openApp(a);
+    if (v == 'update') _update(a);
+    if (v == 'start') _setRunning(a, true);
+    if (v == 'stop') _setRunning(a, false);
+    if (v == 'restart') _restart(a);
+    if (v == 'logs') _logs(a);
+    if (v == 'delete') _delete(a);
   }
 }

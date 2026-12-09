@@ -44,3 +44,37 @@ String titleFromPath(String path) {
   final base = path.split('/').last;
   return base.replaceAll(RegExp(r'\.md$'), '').replaceAll('-', ' ');
 }
+
+/// "HH:mm" of a local time.
+String hourMinute(DateTime d) =>
+    '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+
+/// Day-relative label for a moment in the near past or future:
+/// "hôm nay 12:00", "mai 09:00", "hôm qua 18:00", else "06/12 08:00".
+String dayTimeLabel(DateTime local, {DateTime? now}) {
+  final n = now ?? DateTime.now();
+  final today = DateTime(n.year, n.month, n.day);
+  final day = DateTime(local.year, local.month, local.day);
+  final diff = day.difference(today).inDays;
+  final hm = hourMinute(local);
+  return switch (diff) {
+    0 => tr('hôm nay $hm', 'today $hm'),
+    1 => tr('mai $hm', 'tomorrow $hm'),
+    -1 => tr('hôm qua $hm', 'yesterday $hm'),
+    _ =>
+      '${local.day.toString().padLeft(2, '0')}/${local.month.toString().padLeft(2, '0')} $hm',
+  };
+}
+
+/// [dayTimeLabel] of an ISO-8601 string; '' when it does not parse.
+String dayTimeLabelIso(String? iso, {DateTime? now}) {
+  final dt = iso == null ? null : DateTime.tryParse(iso);
+  return dt == null ? '' : dayTimeLabel(dt.toLocal(), now: now);
+}
+
+/// 1234 → "1.2K", 1234567 → "1.2M".
+String compactCount(int n) {
+  if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(1)}M';
+  if (n >= 1000) return '${(n / 1000).toStringAsFixed(1)}K';
+  return '$n';
+}

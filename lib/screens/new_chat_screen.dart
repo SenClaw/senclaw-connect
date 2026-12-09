@@ -9,6 +9,7 @@ import '../services/code_api.dart';
 import '../services/cowork_api.dart';
 import '../services/language_service.dart';
 import '../services/llm_api.dart';
+import '../services/relay_manager.dart';
 import '../services/workflow_api.dart';
 import '../theme/tokens.dart';
 import 'code/code_session_screen.dart';
@@ -39,6 +40,14 @@ class NewChatResult {
 class NewChatScreen extends ConsumerStatefulWidget {
   const NewChatScreen({super.key, required this.agents});
   final List<AgentInfo> agents;
+
+  /// The daemon has answered with this channel's profiles and there are
+  /// none. A chat started then lands in a per-device fallback folder with no
+  /// profile, so the screen refuses it and says how to bind one instead.
+  /// Before the first answer the list is unknown, and sending stays allowed:
+  /// the daemon binds the session to the channel's first profile.
+  static bool noProfileBound({required bool listReceived, required int count}) =>
+      listReceived && count == 0;
 
   @override
   ConsumerState<NewChatScreen> createState() => _NewChatScreenState();
@@ -77,13 +86,38 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
   bool _wfStarting = false;
   bool _wfDrafting = false;
 
+  /// Profiles bound to this channel, live: the relay's list once it has
+  /// arrived, else what the chat had when it opened this screen.
+  List<AgentInfo> get _agents {
+    final live = RelayManager().agents;
+    return live.isNotEmpty ? live : widget.agents;
+  }
+
+  bool get _noProfileBound => NewChatScreen.noProfileBound(
+      listReceived: RelayManager().agentsFresh,
+      count: RelayManager().agents.length);
+
   @override
   void initState() {
     super.initState();
-    _agentFolder =
-        widget.agents.isNotEmpty ? widget.agents.first.folder : null;
+    _agentFolder = _agents.isNotEmpty ? _agents.first.folder : null;
+    RelayManager().addListener(_onRelay);
     _loadTemplates();
     _loadModels();
+  }
+
+  /// The profile list can arrive after this screen opened (fresh install,
+  /// daemon slow to answer); pick it up instead of keeping an empty snapshot.
+  void _onRelay() {
+    if (!mounted) return;
+    setState(() {
+      final agents = _agents;
+      if (agents.isEmpty) return;
+      if (_agentFolder == null ||
+          !agents.any((a) => a.folder == _agentFolder)) {
+        _agentFolder = agents.first.folder;
+      }
+    });
   }
 
   Future<void> _loadTemplates() async {
@@ -135,6 +169,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
 
   @override
   void dispose() {
+    RelayManager().removeListener(_onRelay);
     _msg.dispose();
     _wfDesc.dispose();
     for (final c in _wfInputCtrls.values) {
@@ -177,9 +212,9 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
       case 'cowork':
         return _effectiveTemplate != null && !_creating;
       default:
-        return _msg.text.trim().isNotEmpty &&
-            widget.agents.isNotEmpty &&
-            !_creating;
+        // No profile list is not a reason to refuse: without a folder the
+        // daemon binds the new session to the channel's first profile.
+        return _msg.text.trim().isNotEmpty && !_noProfileBound && !_creating;
     }
   }
 
@@ -339,7 +374,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
                     enabled: !busy,
                     textAlignVertical: TextAlignVertical.top,
                     style: TextStyle(
-                        fontFamily: 'monospace',
+                        fontFamily: AppTokens.fontMono,
                         fontSize: 12,
                         color: c.textPrimary),
                     decoration:
@@ -502,9 +537,9 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
 
   Future<void> _submit() async {
     if (_kind == 'chat') {
+      if (_noProfileBound) return;
       final folder = _agentFolder ??
-          (widget.agents.isNotEmpty ? widget.agents.first.folder : null);
-      if (folder == null) return;
+          (_agents.isNotEmpty ? _agents.first.folder : '');
       setState(() => _creating = true);
       await _applyModel();
       if (!mounted) return;
@@ -902,7 +937,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
     }
     final name = _agentFolder == null
         ? null
-        : widget.agents
+        : _agents
             .where((a) => a.folder == _agentFolder)
             .map((a) => a.name)
             .firstOrNull;
@@ -962,6 +997,10 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (_noProfileBound) ...[
+              _NoProfileNotice(c: c),
+              const SizedBox(height: 8),
+            ],
             Row(children: [
               Expanded(child: _agentDropdown(c)),
               const SizedBox(width: 8),
@@ -1026,12 +1065,13 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
   }
 
   Widget _agentDropdown(AppColors c) {
-    if (widget.agents.isEmpty) {
+    if (_agents.isEmpty) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
         child: Text(
-            tr('Chưa có profile nào trên kênh này',
-                'No profiles on this channel yet'),
+            _noProfileBound
+                ? tr('Kênh chưa gắn profile', 'No profile on this channel')
+                : tr('Đang tải profile…', 'Loading profiles…'),
             style: TextStyle(color: c.textMuted, fontSize: 13)),
       );
     }
@@ -1043,7 +1083,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
         icon: Icon(Icons.expand_more, color: c.textMuted, size: 18),
         style: TextStyle(color: c.textPrimary, fontSize: 14),
         items: [
-          for (final a in widget.agents)
+          for (final a in _agents)
             DropdownMenuItem(
                 value: a.folder,
                 child: Row(children: [
@@ -1190,6 +1230,40 @@ class _ModeIcons extends StatelessWidget {
 }
 
 /// Round send button (desktop Start arrow).
+/// Shown when the daemon reports no profile bound to this device's channel.
+class _NoProfileNotice extends StatelessWidget {
+  const _NoProfileNotice({required this.c});
+  final AppColors c;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: c.surfaceAlt,
+        borderRadius: BorderRadius.circular(AppTokens.rMd),
+        border: Border.all(color: c.border),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(Icons.info_outline, size: 16, color: c.textMuted),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            tr(
+                'Kênh của máy này chưa gắn profile nào, nên chưa tạo chat được. '
+                    'Trên SenClaw desktop hoặc web: Cài đặt → Agent → chọn profile '
+                    '→ Bound Channels, thêm kênh này.',
+                'No profile is bound to this device\'s channel, so a chat cannot '
+                    'start yet. In SenClaw desktop or web: Settings → Agent → pick '
+                    'a profile → Bound Channels, add this channel.'),
+            style: TextStyle(color: c.textSecondary, fontSize: 12.5, height: 1.4),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
 class _SendButton extends StatelessWidget {
   const _SendButton(
       {required this.enabled, required this.creating, required this.onTap});

@@ -534,7 +534,7 @@ class ScHeaderButton extends StatelessWidget {
     style: FilledButton.styleFrom(
       minimumSize: const Size(0, 36),
       padding: const EdgeInsets.symmetric(horizontal: 14),
-      textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      textStyle: const TextStyle(fontFamily: AppTokens.fontSans, fontSize: 13, fontWeight: FontWeight.w600),
     ),
     onPressed: onPressed,
     child: Text(label),

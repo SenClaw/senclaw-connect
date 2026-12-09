@@ -6,6 +6,9 @@ import '../../services/language_service.dart';
 import '../../services/space_api.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/states.dart';
+import '../../util/format.dart';
+import '../../widgets/ui/hub_scaffold.dart';
+import '../../widgets/ui/sc_widgets.dart';
 import 'space_page.dart';
 
 class SchedulesScreen extends StatelessWidget {
@@ -122,7 +125,7 @@ class _SchedulesTabState extends State<_SchedulesTab>
             const SizedBox(height: 8),
             TextField(
               controller: cronCtrl,
-              style: TextStyle(color: c.textPrimary, fontFamily: 'monospace'),
+              style: TextStyle(color: c.textPrimary, fontFamily: AppTokens.fontMono),
               decoration: InputDecoration(
                 labelText: tr('Cron (vd: 0 9 * * *)', 'Cron (e.g. 0 9 * * *)'),
                 labelStyle: TextStyle(color: c.textMuted),
@@ -154,42 +157,75 @@ class _SchedulesTabState extends State<_SchedulesTab>
       );
       _load();
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(
-                SnackBar(content: Text(tr('Lỗi tạo: $e', 'Create error: $e'))));
-      }
+      _fail('Lỗi tạo', 'Create error', e);
     }
   }
 
+  /// Shows the daemon's refusal as it sent it, so the user knows why.
+  void _fail(String vi, String en, Object e) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(tr('$vi: $e', '$en: $e'))));
+  }
+
   Future<void> _cancel(SpaceSchedule s) async {
+    final c = context.colors;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: c.surface,
+        title: Text(tr('Xoá lịch trình?', 'Delete this schedule?')),
+        content: Text(_title(s)),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(tr('Huỷ', 'Cancel'))),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(tr('Xoá', 'Delete'),
+                  style: const TextStyle(color: AppTokens.danger))),
+        ],
+      ),
+    );
+    if (ok != true) return;
     try {
       await _api.cancelSchedule(s.id, s.groupFolder);
       _load();
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(
-                SnackBar(content: Text(tr('Lỗi huỷ: $e', 'Cancel error: $e'))));
-      }
+      _fail('Lỗi xoá', 'Delete error', e);
+    }
+  }
+
+  Future<void> _toggle(SpaceSchedule s, bool on) async {
+    try {
+      await _api.setScheduleStatus(s.id, on ? 'active' : 'paused');
+      _load();
+    } catch (e) {
+      _fail('Lỗi đổi trạng thái', 'Status change error', e);
+    }
+  }
+
+  Future<void> _runNow(SpaceSchedule s) async {
+    try {
+      await _api.runScheduleNow(s.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('Đã gửi lệnh chạy “${_title(s)}”',
+              'Asked “${_title(s)}” to run'))));
+      _load();
+    } catch (e) {
+      _fail('Lỗi chạy', 'Run error', e);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final c = context.colors;
     final canCreate = (_groupFolder?.isNotEmpty ?? false) && _chatJid != null;
     return Scaffold(
       backgroundColor: Colors.transparent,
-      floatingActionButton: canCreate
-          ? FloatingActionButton(
-              onPressed: _create,
-              backgroundColor: c.accent,
-              foregroundColor: const Color(0xFF0A0A17),
-              child: const Icon(Icons.add),
-            )
-          : null,
+      floatingActionButton:
+          hubCreateFab(context, onPressed: canCreate ? _create : null),
       body: _buildBody(),
     );
   }
@@ -212,66 +248,158 @@ class _SchedulesTabState extends State<_SchedulesTab>
       return EmptyState(
         icon: Icons.event_repeat,
         message: tr('Chưa có lịch trình', 'No schedules yet'),
-        hint: tr('Nhấn + để tạo tác vụ định kỳ cho agent',
-            'Tap + to create a recurring task for the agent'),
+        hint: tr('Nhấn + Lịch trình để tạo tác vụ định kỳ cho agent',
+            'Tap + Schedule to create a recurring task for the agent'),
       );
     }
     final c = context.colors;
+    final on = _schedules.where((s) => s.isActive).length;
+    final paused = _schedules.where((s) => s.isPaused).length;
+    final failed = _schedules.where((s) => s.lastStatus == 'error').length;
     return RefreshIndicator(
       onRefresh: _load,
       color: c.accent,
       backgroundColor: c.surface,
-      child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
-        itemCount: _schedules.length,
-        itemBuilder: (ctx, i) => _scheduleCard(_schedules[i]),
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 88),
+        children: [
+          Row(children: [
+            Expanded(child: _stat(c, tr('Đang bật', 'On'), '$on')),
+            const SizedBox(width: 8),
+            Expanded(child: _stat(c, tr('Tạm dừng', 'Paused'), '$paused')),
+            const SizedBox(width: 8),
+            Expanded(
+                child: _stat(c, tr('Lỗi', 'Failed'), '$failed',
+                    color: failed > 0 ? AppTokens.danger : null)),
+          ]),
+          const SizedBox(height: 12),
+          ScGroupLabel(tr('Lịch trình', 'Schedules')),
+          for (final s in _schedules) ...[
+            _scheduleCard(s),
+            const SizedBox(height: 12),
+          ],
+        ],
       ),
     );
   }
 
-  Widget _scheduleCard(SpaceSchedule s) {
-    final c = context.colors;
-    final active = s.status == 'active' || s.status == 'pending';
-    return Card(
-      color: c.surfaceAlt,
-      margin: const EdgeInsets.only(bottom: 10),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: c.border),
-      ),
-      child: ListTile(
-        leading: Icon(
-          active ? Icons.alarm_on : Icons.alarm_off,
-          color: active ? AppTokens.success : c.textMuted,
-        ),
-        title: Text(s.prompt,
-            style: TextStyle(color: c.textPrimary, fontSize: 14),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis),
-        subtitle: Column(
+  Widget _stat(AppColors c, String label, String value, {Color? color}) =>
+      ScCard(
+        padding: const EdgeInsets.all(12),
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const SizedBox(height: 4),
-            Text(
-              '${s.scheduleType} · ${s.scheduleValue}',
-              style: const TextStyle(
-                  color: AppTokens.cyan,
-                  fontSize: 11,
-                  fontFamily: 'monospace'),
-            ),
-            if (s.nextRun != null && s.nextRun!.isNotEmpty)
-              Text(tr('Lần tới: ${s.nextRun}', 'Next run: ${s.nextRun}'),
-                  style: TextStyle(color: c.textMuted, fontSize: 11)),
+            Text(label, style: TextStyle(color: c.textMuted, fontSize: 12)),
+            const SizedBox(height: 2),
+            Text(value,
+                style: TextStyle(
+                    color: color ?? c.textPrimary,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700)),
           ],
         ),
-        trailing: active
-            ? IconButton(
-                icon: const Icon(Icons.cancel_outlined,
-                    color: AppTokens.danger, size: 20),
-                onPressed: () => _cancel(s),
-              )
-            : Text(s.status,
-                style: TextStyle(color: c.textMuted, fontSize: 11)),
+      );
+
+  String _title(SpaceSchedule s) =>
+      s.label.trim().isNotEmpty ? s.label.trim() : s.prompt.trim();
+
+  /// "cron · 0 12 * * * · lần tới hôm nay 12:00".
+  String _when(SpaceSchedule s) {
+    final parts = <String>[
+      if (s.scheduleValue.isNotEmpty) s.scheduleValue,
+      if (s.isActive && (s.nextRun ?? '').isNotEmpty)
+        tr('lần tới ${dayTimeLabelIso(s.nextRun)}',
+            'next ${dayTimeLabelIso(s.nextRun)}'),
+    ];
+    return parts.join(' · ');
+  }
+
+  Widget _scheduleCard(SpaceSchedule s) {
+    final c = context.colors;
+    final last = s.lastStatus;
+    final lastAt = dayTimeLabelIso(s.lastRun);
+    final (String, ScTone)? pill = s.isPaused
+        ? (tr('tạm dừng', 'paused'), ScTone.neutral)
+        : last == 'error'
+            ? (tr('lỗi', 'failed'), ScTone.danger)
+            : last == 'success'
+                ? (tr('lần trước ổn', 'last run ok'), ScTone.ok)
+                : !s.isActive
+                    ? (s.status, ScTone.neutral)
+                    : null;
+    return GestureDetector(
+      onLongPress: () => _cancel(s),
+      child: ScCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(_title(s),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: c.textPrimary,
+                            fontWeight: FontWeight.w600)),
+                    if (_when(s).isNotEmpty)
+                      Text(_when(s),
+                          style:
+                              TextStyle(color: c.textMuted, fontSize: 12.5)),
+                  ],
+                ),
+              ),
+              if (s.isActive || s.isPaused)
+                Switch(
+                  value: s.isActive,
+                  onChanged: (v) => _toggle(s, v),
+                ),
+              PopupMenuButton<String>(
+                tooltip: tr('Thêm', 'More'),
+                icon: Icon(Icons.more_vert, size: 18, color: c.textMuted),
+                onSelected: (v) {
+                  if (v == 'delete') _cancel(s);
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                      value: 'delete',
+                      child: Text(tr('Xoá', 'Delete'),
+                          style: const TextStyle(color: AppTokens.danger))),
+                ],
+              ),
+            ]),
+            if (pill != null || lastAt.isNotEmpty || s.isActive) ...[
+              const SizedBox(height: 8),
+              Row(children: [
+                if (pill != null) ...[
+                  ScPill(pill.$1, tone: pill.$2),
+                  const SizedBox(width: 6),
+                ],
+                Expanded(
+                  child: Text(lastAt,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: scMono(size: 11, color: c.textMuted)),
+                ),
+                if (s.isActive)
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      textStyle: const TextStyle(fontFamily: AppTokens.fontSans,
+                          fontSize: 12.5, fontWeight: FontWeight.w500),
+                    ),
+                    onPressed: () => _runNow(s),
+                    child: Text(last == 'error'
+                        ? tr('Thử lại', 'Retry')
+                        : tr('Chạy ngay', 'Run now')),
+                  ),
+              ]),
+            ],
+          ],
+        ),
       ),
     );
   }

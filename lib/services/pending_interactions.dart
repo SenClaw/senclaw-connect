@@ -8,11 +8,15 @@ class PendingInteraction {
   final Map<String, dynamic> data;
   final DateTime at;
 
+  /// The session the request arrived in, when the chat knew it.
+  final String? chatJid;
+
   const PendingInteraction({
     required this.role,
     required this.requestId,
     required this.data,
     required this.at,
+    this.chatJid,
   });
 }
 
@@ -27,15 +31,23 @@ class PendingInteractions extends ChangeNotifier {
 
   List<PendingInteraction> get items => List.unmodifiable(_items);
 
-  void add(String role, String requestId, Map<String, dynamic> data) {
+  void add(String role, String requestId, Map<String, dynamic> data,
+      {String? chatJid}) {
     if (role != 'permission' && role != 'question') return;
     if (requestId.isEmpty || _items.any((i) => i.requestId == requestId)) {
       return;
     }
     _items.add(PendingInteraction(
-        role: role, requestId: requestId, data: data, at: DateTime.now()));
+        role: role,
+        requestId: requestId,
+        data: data,
+        at: DateTime.now(),
+        chatJid: chatJid));
     notifyListeners();
   }
+
+  /// Whether a request from [chatJid] is still waiting on the user.
+  bool waitsOn(String chatJid) => _items.any((i) => i.chatJid == chatJid);
 
   void resolve(String requestId) {
     final before = _items.length;

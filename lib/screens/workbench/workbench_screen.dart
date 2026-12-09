@@ -241,7 +241,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
               style: TextStyle(
                   color: c.textSecondary,
                   fontSize: 11.5,
-                  fontFamily: 'monospace'),
+                  fontFamily: AppTokens.fontMono),
             ),
           ],
         ),
@@ -361,7 +361,7 @@ class _WorkbenchViewerScreenState extends State<WorkbenchViewerScreen> {
                               style: TextStyle(
                                 color: c.textSecondary,
                                 fontSize: 12.5,
-                                fontFamily: 'monospace',
+                                fontFamily: AppTokens.fontMono,
                               ),
                             ),
                     ),

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import '../models/api_models.dart';
+import 'channel_access.dart' show forbiddenMessage;
 import 'relay_manager.dart';
 
 /// REST client that tunnels every call through the shared relay
@@ -24,6 +25,10 @@ class ApiClient {
     final resp =
         await relay.apiRequest(method, path, body: body, timeout: timeout);
     if (!resp.isOk) {
+      final scope = resp.status == 403 ? _forbiddenScope(resp.body) : null;
+      if (scope != null) {
+        throw ApiException(403, forbiddenMessage(scope), scope: scope);
+      }
       throw ApiException(resp.status, _extractError(resp.body));
     }
     if (resp.body.isEmpty) return null;
@@ -32,6 +37,17 @@ class ApiClient {
     } catch (_) {
       return resp.body; // non-JSON body (rare)
     }
+  }
+
+  /// The scope of a `{"error":"forbidden","scope":…}` body, else null.
+  String? _forbiddenScope(String body) {
+    try {
+      final d = jsonDecode(body);
+      if (d is Map && d['error'] == 'forbidden' && d['scope'] != null) {
+        return '${d['scope']}';
+      }
+    } catch (_) {}
+    return null;
   }
 
   String _extractError(String body) {

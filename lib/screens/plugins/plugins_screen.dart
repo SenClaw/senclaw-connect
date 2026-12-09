@@ -7,6 +7,8 @@ import '../../services/relay_manager.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/states.dart';
 import '../../models/skill_history_models.dart' show shadowedName;
+import '../../widgets/ui/sc_widgets.dart';
+import 'plugin_list_kit.dart';
 import 'skill_history_screen.dart';
 
 /// Plugins hub mirroring the web Plugins panels: Skills, Subagents, MCP,
@@ -101,6 +103,8 @@ class _SkillsTabState extends State<_SkillsTab>
   List<LocalSkill> _skills = [];
   bool _loading = true;
   String? _error;
+  String _query = '';
+  String? _source; // null = every source
 
   @override
   bool get wantKeepAlive => true;
@@ -181,21 +185,37 @@ class _SkillsTabState extends State<_SkillsTab>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final c = context.colors;
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _openSearch,
-        backgroundColor: c.accent,
-        foregroundColor: const Color(0xFF0A0A17),
-        icon: const Icon(Icons.search),
-        label: const Text('ClawHub'),
-      ),
-      body: _buildBody(),
+    final bySource = <String, int>{};
+    for (final x in _skills) {
+      bySource[x.source] = (bySource[x.source] ?? 0) + 1;
+    }
+    final sources = [
+      ...skillSourceOrder.where(bySource.containsKey),
+      ...bySource.keys.where((k) => !skillSourceOrder.contains(k)),
+    ];
+    final source = sources.contains(_source) ? _source : null;
+    return Column(
+      children: [
+        PluginTabHeader(
+          hint: tr('Tìm skill…', 'Search skills…'),
+          onQuery: (q) => setState(() => _query = q),
+          action: PluginHeaderAction(
+              label: 'ClawHub', icon: Icons.cloud_download_outlined,
+              onPressed: _openSearch),
+          filters: [
+            (key: null, label: tr('Tất cả', 'All'), count: _skills.length),
+            for (final k in sources)
+              (key: k, label: skillSourceLabel(k).label, count: bySource[k]!),
+          ],
+          selected: source,
+          onFilter: (k) => setState(() => _source = k),
+        ),
+        Expanded(child: _buildBody(sources, source)),
+      ],
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildBody(List<String> sources, String? source) {
     final c = context.colors;
     if (_loading) return const LoadingState();
     if (_error != null) return ErrorState(message: _error!, onRetry: _load);
@@ -206,88 +226,65 @@ class _SkillsTabState extends State<_SkillsTab>
         hint: tr('Cài đặt skill từ ClawHub', 'Install skills from ClawHub'),
       );
     }
-    return RefreshIndicator(
+    // Grouped by source like desktop, stable within a source.
+    final rank = {for (var i = 0; i < sources.length; i++) sources[i]: i};
+    final shown = _skills
+        .where((x) =>
+            (source == null || x.source == source) &&
+            pluginMatches(_query, [x.name, x.description, x.source]))
+        .toList()
+      ..sort((a, b) => (rank[a.source] ?? 0).compareTo(rank[b.source] ?? 0));
+    return PluginList(
       onRefresh: _load,
-      color: c.accent,
-      backgroundColor: c.surface,
-      child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
-        itemCount: _skills.length,
-        itemBuilder: (ctx, i) {
-          final s = _skills[i];
-          return Card(
-            color: c.surfaceAlt,
-            margin: const EdgeInsets.only(bottom: 8),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(color: c.border),
-            ),
-            child: ListTile(
-              title: Text(s.name,
-                  style: TextStyle(
-                      color: s.disabled ? c.textMuted : c.textPrimary,
-                      fontWeight: FontWeight.w600)),
-              subtitle: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (s.description.isNotEmpty)
-                    Text(s.description,
-                        style: TextStyle(
-                            color: c.textSecondary, fontSize: 12),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis),
-                  Text('${s.source}${s.version.isNotEmpty ? ' · v${s.version}' : ''}',
-                      style: TextStyle(
-                          color: c.textMuted, fontSize: 11)),
-                  if (s.shadows.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                          tr('thay thế ${shadowedName(s.shadows.last)}',
-                              'overrides ${shadowedName(s.shadows.last)}'),
-                          key: ValueKey('skill-shadow-${s.name}'),
-                          style: const TextStyle(
-                              color: AppTokens.warning, fontSize: 11)),
-                    ),
-                ],
-              ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // A Space App's skills change with the app: no history here.
-                  if (!s.source.startsWith('app:'))
-                    IconButton(
-                      key: ValueKey('skill-history-${s.name}'),
-                      tooltip: tr('Lịch sử', 'History'),
-                      icon: Icon(Icons.history, color: c.textMuted, size: 20),
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => SkillHistoryScreen(
-                            name: s.name,
-                            source: s.source,
-                            canRollback: s.source == 'clawhub-managed',
-                            onRestored: _load,
-                          ),
-                        ),
+      rows: [
+        for (final x in shown)
+          PluginRow(
+            key: ValueKey('skill-${x.name}'),
+            name: x.name,
+            description: x.description,
+            dimmed: x.disabled,
+            pills: [
+              ScPill(skillSourceLabel(x.source).label,
+                  tone: skillSourceLabel(x.source).tone, small: true),
+              if (x.version.isNotEmpty) ScPill('v${x.version}', small: true),
+              if (x.disabled)
+                ScPill(tr('Tắt', 'Off'), tone: ScTone.danger, small: true),
+            ],
+            note: x.shadows.isEmpty
+                ? null
+                : tr('thay thế ${shadowedName(x.shadows.last)}',
+                    'overrides ${shadowedName(x.shadows.last)}'),
+            noteColor: AppTokens.warning,
+            trailing: [
+              // A Space App's skills change with the app: no history here.
+              if (!x.source.startsWith('app:'))
+                PluginRowIcon(
+                  key: ValueKey('skill-history-${x.name}'),
+                  icon: Icons.history,
+                  tooltip: tr('Lịch sử', 'History'),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => SkillHistoryScreen(
+                        name: x.name,
+                        source: x.source,
+                        canRollback: x.source == 'clawhub-managed',
+                        onRestored: _load,
                       ),
                     ),
-                  Switch(
-                    value: !s.disabled,
-                    onChanged: (_) => _toggle(s),
-                    activeThumbColor: c.accent,
                   ),
-                  if (s.source.contains('clawhub'))
-                    IconButton(
-                      icon: Icon(Icons.delete_outline,
-                          color: c.textMuted, size: 20),
-                      onPressed: () => _delete(s),
-                    ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
+                ),
+              if (x.source.contains('clawhub'))
+                PluginRowIcon(
+                  icon: Icons.delete_outline,
+                  tooltip: tr('Gỡ', 'Uninstall'),
+                  color: c.textMuted,
+                  onPressed: () => _delete(x),
+                ),
+              PluginRowSwitch(
+                  value: !x.disabled, onChanged: (_) => _toggle(x)),
+            ],
+          ),
+      ],
     );
   }
 }
@@ -451,6 +448,7 @@ class _SubagentsTab extends StatefulWidget {
 class _SubagentsTabState extends State<_SubagentsTab>
     with AutomaticKeepAliveClientMixin {
   List<Subagent> _subs = [];
+  String _query = '';
   bool _loading = true;
   String? _error;
 
@@ -524,64 +522,50 @@ class _SubagentsTabState extends State<_SubagentsTab>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final c = context.colors;
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: FloatingActionButton(
-        onPressed: _create,
-        backgroundColor: c.accent,
-        foregroundColor: const Color(0xFF0A0A17),
-        child: const Icon(Icons.add),
-      ),
-      body: _buildBody(),
+    return Column(
+      children: [
+        PluginTabHeader(
+          hint: tr('Tìm subagent…', 'Search subagents…'),
+          onQuery: (q) => setState(() => _query = q),
+          action: PluginHeaderAction(
+              label: tr('Tạo', 'Create'), icon: Icons.add, onPressed: _create),
+        ),
+        Expanded(child: _buildBody()),
+      ],
     );
   }
 
   Widget _buildBody() {
-    final c = context.colors;
     if (_loading) return const LoadingState();
     if (_error != null) return ErrorState(message: _error!, onRetry: _load);
     if (_subs.isEmpty) {
       return EmptyState(
         icon: Icons.support_agent_outlined,
         message: tr('Chưa có subagent', 'No subagents yet'),
-        hint: tr('Nhấn + để tạo persona mới', 'Tap + to create a new persona'),
+        hint: tr('Bấm Tạo để thêm persona mới', 'Tap Create to add a persona'),
       );
     }
-    return RefreshIndicator(
+    return PluginList(
       onRefresh: _load,
-      color: c.accent,
-      backgroundColor: c.surface,
-      child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
-        itemCount: _subs.length,
-        itemBuilder: (ctx, i) {
-          final s = _subs[i];
-          return Card(
-            color: c.surfaceAlt,
-            margin: const EdgeInsets.only(bottom: 8),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(color: c.border),
+      rows: [
+        for (final x in _subs)
+          if (pluginMatches(_query, [x.name, x.description]))
+            PluginRow(
+              name: x.name,
+              description: x.description,
+              dimmed: x.disabled,
+              pills: [
+                if (x.model != null && x.model!.isNotEmpty)
+                  ScPill(x.model!, small: true),
+                if (x.disabled)
+                  ScPill(tr('Tắt', 'Off'), tone: ScTone.danger, small: true),
+              ],
+              trailing: [
+                PluginRowSwitch(
+                    value: !x.disabled, onChanged: (_) => _toggle(x)),
+              ],
             ),
-            child: ListTile(
-              title: Text(s.name,
-                  style: TextStyle(
-                      color: s.disabled ? c.textMuted : c.textPrimary,
-                      fontWeight: FontWeight.w600)),
-              subtitle: Text(s.description,
-                  style: TextStyle(color: c.textSecondary, fontSize: 12),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis),
-              trailing: Switch(
-                value: !s.disabled,
-                onChanged: (_) => _toggle(s),
-                activeThumbColor: c.accent,
-              ),
-            ),
-          );
-        },
-      ),
+      ],
     );
   }
 }
@@ -656,7 +640,7 @@ class _SubagentEditorState extends State<_SubagentEditor> {
             controller: _content,
             maxLines: 10,
             style: TextStyle(
-                color: c.textPrimary, fontFamily: 'monospace', fontSize: 12),
+                color: c.textPrimary, fontFamily: AppTokens.fontMono, fontSize: 12),
             decoration: _dec(
                 context,
                 tr('Nội dung persona (markdown + frontmatter)',
@@ -723,6 +707,7 @@ class _PluginsTab extends StatefulWidget {
 class _PluginsTabState extends State<_PluginsTab>
     with AutomaticKeepAliveClientMixin {
   List<Plugin> _plugins = [];
+  String _query = '';
   bool _loading = true;
   String? _error;
 
@@ -824,31 +809,27 @@ class _PluginsTabState extends State<_PluginsTab>
     _load();
   }
 
-  Color _statusColor(String s) {
-    switch (s) {
-      case 'running':
-        return AppTokens.success;
-      case 'error':
-        return AppTokens.danger;
-      default:
-        return context.colors.textMuted;
-    }
-  }
+  ScTone _statusTone(String s) => switch (s) {
+        'running' => ScTone.ok,
+        'error' => ScTone.danger,
+        _ => ScTone.neutral,
+      };
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final c = context.colors;
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _openInstall,
-        backgroundColor: c.accent,
-        foregroundColor: const Color(0xFF0A0A17),
-        icon: const Icon(Icons.cloud_download_outlined),
-        label: Text(tr('Cài plugin', 'Install plugin')),
-      ),
-      body: _buildBody(),
+    return Column(
+      children: [
+        PluginTabHeader(
+          hint: tr('Tìm plugin…', 'Search plugins…'),
+          onQuery: (q) => setState(() => _query = q),
+          action: PluginHeaderAction(
+              label: tr('Cài', 'Install'),
+              icon: Icons.cloud_download_outlined,
+              onPressed: _openInstall),
+        ),
+        Expanded(child: _buildBody()),
+      ],
     );
   }
 
@@ -860,77 +841,38 @@ class _PluginsTabState extends State<_PluginsTab>
       return EmptyState(
         icon: Icons.widgets_outlined,
         message: tr('Chưa cài plugin', 'No plugins installed'),
-        hint: tr('Cài plugin từ ClawHub', 'Install plugins from ClawHub'),
+        hint: tr('Bấm Cài để cài plugin từ ClawHub',
+            'Tap Install to add one from ClawHub'),
       );
     }
-    return RefreshIndicator(
+    return PluginList(
       onRefresh: _load,
-      color: c.accent,
-      backgroundColor: c.surface,
-      child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
-        itemCount: _plugins.length,
-        itemBuilder: (ctx, i) {
-          final p = _plugins[i];
-          return Card(
-            color: c.surfaceAlt,
-            margin: const EdgeInsets.only(bottom: 8),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(color: c.border),
-            ),
-            child: ListTile(
-              leading: Container(
-                width: 10,
-                height: 10,
-                margin: const EdgeInsets.only(top: 6),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: _statusColor(p.status),
+      rows: [
+        for (final p in _plugins)
+          if (pluginMatches(_query, [p.displayName, p.slug, p.summary]))
+            PluginRow(
+              name: p.displayName.isEmpty ? p.slug : p.displayName,
+              description: p.summary,
+              dimmed: !p.enabled,
+              leading: ScStatusDot(tone: _statusTone(p.status)),
+              pills: [
+                if (p.pluginType.isNotEmpty) ScPill(p.pluginType, small: true),
+                if (p.version.isNotEmpty) ScPill('v${p.version}', small: true),
+                ScPill(p.status, tone: _statusTone(p.status), small: true),
+              ],
+              note: p.errorMsg,
+              noteColor: AppTokens.danger,
+              trailing: [
+                PluginRowIcon(
+                  icon: Icons.delete_outline,
+                  tooltip: tr('Gỡ', 'Uninstall'),
+                  color: c.textMuted,
+                  onPressed: () => _delete(p),
                 ),
-              ),
-              title: Text(p.displayName.isEmpty ? p.slug : p.displayName,
-                  style: TextStyle(
-                      color: p.enabled ? c.textPrimary : c.textMuted,
-                      fontWeight: FontWeight.w600)),
-              subtitle: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (p.summary.isNotEmpty)
-                    Text(p.summary,
-                        style: TextStyle(
-                            color: c.textSecondary, fontSize: 12),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis),
-                  Text(
-                      '${p.pluginType}${p.version.isNotEmpty ? ' · v${p.version}' : ''} · ${p.status}',
-                      style: TextStyle(
-                          color: c.textMuted, fontSize: 11)),
-                  if (p.errorMsg != null && p.errorMsg!.isNotEmpty)
-                    Text(p.errorMsg!,
-                        style: TextStyle(
-                            color: AppTokens.danger, fontSize: 11)),
-                ],
-              ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Switch(
-                    value: p.enabled,
-                    onChanged: (_) => _toggle(p),
-                    activeThumbColor: c.accent,
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.delete_outline,
-                        color: c.textMuted, size: 20),
-                    onPressed: () => _delete(p),
-                  ),
-                ],
-              ),
+                PluginRowSwitch(value: p.enabled, onChanged: (_) => _toggle(p)),
+              ],
             ),
-          );
-        },
-      ),
+      ],
     );
   }
 }
@@ -1092,6 +1034,9 @@ class _McpTab extends StatefulWidget {
 
 class _McpTabState extends State<_McpTab> with AutomaticKeepAliveClientMixin {
   List<McpServer> _servers = [];
+  String _query = '';
+  String? _status; // null = every status
+  final Set<String> _open = {};
   bool _loading = true;
   String? _error;
 
@@ -1140,18 +1085,19 @@ class _McpTabState extends State<_McpTab> with AutomaticKeepAliveClientMixin {
     }
   }
 
-  Color _statusColor(String s) {
-    switch (s) {
-      case 'connected':
-        return AppTokens.success;
-      case 'connecting':
-        return AppTokens.warning;
-      case 'error':
-        return AppTokens.danger;
-      default:
-        return context.colors.textMuted;
-    }
-  }
+  ScTone _statusTone(String s) => switch (s) {
+        'connected' => ScTone.ok,
+        'connecting' => ScTone.warning,
+        'error' => ScTone.danger,
+        _ => ScTone.neutral,
+      };
+
+  String _statusLabel(String s) => switch (s) {
+        'connected' => tr('đã kết nối', 'connected'),
+        'connecting' => tr('đang kết nối', 'connecting'),
+        'error' => tr('lỗi', 'error'),
+        _ => tr('chưa kết nối', 'disconnected'),
+      };
 
   Future<void> _action(Future<void> Function() fn) async {
     try {
@@ -1178,20 +1124,30 @@ class _McpTabState extends State<_McpTab> with AutomaticKeepAliveClientMixin {
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final c = context.colors;
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: FloatingActionButton(
-        onPressed: _add,
-        backgroundColor: c.accent,
-        foregroundColor: const Color(0xFF0A0A17),
-        child: const Icon(Icons.add),
-      ),
-      body: _buildBody(),
+    int n(String st) => _servers.where((x) => x.status == st).length;
+    final filters = <PluginFilter>[
+      (key: null, label: tr('Tất cả', 'All'), count: _servers.length),
+      for (final st in const ['connected', 'connecting', 'error', 'disconnected'])
+        if (n(st) > 0) (key: st, label: _statusLabel(st), count: n(st)),
+    ];
+    final status = filters.any((f) => f.key == _status) ? _status : null;
+    return Column(
+      children: [
+        PluginTabHeader(
+          hint: tr('Tìm MCP server…', 'Search MCP servers…'),
+          onQuery: (q) => setState(() => _query = q),
+          action: PluginHeaderAction(
+              label: tr('Thêm', 'Add'), icon: Icons.add, onPressed: _add),
+          filters: filters,
+          selected: status,
+          onFilter: (k) => setState(() => _status = k),
+        ),
+        Expanded(child: _buildBody(status)),
+      ],
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildBody(String? status) {
     final c = context.colors;
     if (_loading) return const LoadingState();
     if (_error != null) return ErrorState(message: _error!, onRetry: _load);
@@ -1199,125 +1155,122 @@ class _McpTabState extends State<_McpTab> with AutomaticKeepAliveClientMixin {
       return EmptyState(
         icon: Icons.cable_outlined,
         message: tr('Chưa có MCP server', 'No MCP servers yet'),
-        hint: tr('Nhấn + để thêm server', 'Tap + to add a server'),
+        hint: tr('Bấm Thêm để thêm server', 'Tap Add to add a server'),
       );
     }
-    return RefreshIndicator(
+    return PluginList(
       onRefresh: _load,
-      color: c.accent,
-      backgroundColor: c.surface,
-      child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
-        itemCount: _servers.length,
-        itemBuilder: (ctx, i) {
-          final s = _servers[i];
-          return Card(
-            color: c.surfaceAlt,
-            margin: const EdgeInsets.only(bottom: 8),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(color: c.border),
-            ),
-            child: ExpansionTile(
-              iconColor: c.textMuted,
-              collapsedIconColor: c.textMuted,
-              leading: Container(
-                width: 10,
-                height: 10,
-                margin: const EdgeInsets.only(top: 6),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: _statusColor(s.status),
-                ),
-              ),
-              title: Text(s.name,
-                  style: TextStyle(
-                      color: c.textPrimary, fontWeight: FontWeight.w600)),
-              subtitle: Text(
-                  '${s.transport} · ${s.status}${s.tools.isNotEmpty ? ' · ${s.tools.length} tools' : ''}',
-                  style:
-                      TextStyle(color: c.textMuted, fontSize: 12)),
-              trailing: Switch(
-                value: s.enabled,
-                onChanged: (v) =>
-                    _action(() => widget.api.setMcpEnabled(s.name, v, scope: s.scope)),
-                activeThumbColor: c.accent,
-              ),
-              childrenPadding:
-                  const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      rows: [
+        for (final x in _servers)
+          if ((status == null || x.status == status) &&
+              pluginMatches(_query,
+                  [x.name, x.description, for (final t in x.tools) t.name]))
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (s.description.isNotEmpty)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(s.description,
-                        style: TextStyle(
-                            color: c.textSecondary, fontSize: 12)),
-                  ),
-                if (s.error != null)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(s.error!,
-                        style: TextStyle(
-                            color: AppTokens.danger, fontSize: 12)),
-                  ),
-                if (s.tools.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: s.tools
-                          .map((t) => Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 7, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: AppTokens.cyan.withValues(alpha: 0.1),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(t.name,
-                                    style: const TextStyle(
-                                        color: AppTokens.cyan, fontSize: 10)),
-                              ))
-                          .toList(),
+                PluginRow(
+                  name: x.name,
+                  description: x.description,
+                  dimmed: !x.enabled,
+                  leading: ScStatusDot(tone: _statusTone(x.status)),
+                  onTap: () => setState(() =>
+                      _open.contains(x.name) ? _open.remove(x.name) : _open.add(x.name)),
+                  pills: [
+                    ScPill(x.transport, small: true),
+                    ScPill(_statusLabel(x.status),
+                        tone: _statusTone(x.status), small: true),
+                    if (x.tools.isNotEmpty)
+                      ScPill('${x.tools.length} tool', small: true),
+                    if (x.builtin)
+                      ScPill(tr('Có sẵn', 'Built-in'),
+                          tone: ScTone.accent, small: true),
+                  ],
+                  note: x.error,
+                  noteColor: AppTokens.danger,
+                  trailing: [
+                    Icon(
+                        _open.contains(x.name)
+                            ? Icons.expand_less
+                            : Icons.expand_more,
+                        size: 20,
+                        color: c.textMuted),
+                    PluginRowSwitch(
+                      value: x.enabled,
+                      onChanged: (v) => _action(() =>
+                          widget.api.setMcpEnabled(x.name, v, scope: x.scope)),
                     ),
-                  ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    if (s.status == 'connected')
-                      TextButton.icon(
-                        onPressed: () =>
-                            _action(() => widget.api.disconnectMcp(s.name)),
-                        icon: const Icon(Icons.link_off,
-                            color: AppTokens.warning, size: 16),
-                        label: Text(tr('Ngắt', 'Disconnect'),
-                            style: const TextStyle(color: AppTokens.warning)),
-                      )
-                    else
-                      TextButton.icon(
-                        onPressed: () =>
-                            _action(() => widget.api.connectMcp(s.name)),
-                        icon: const Icon(Icons.link,
-                            color: AppTokens.success, size: 16),
-                        label: Text(tr('Kết nối', 'Connect'),
-                            style: const TextStyle(color: AppTokens.success)),
-                      ),
-                    const Spacer(),
-                    if (!s.builtin)
-                      TextButton.icon(
-                        onPressed: () => _action(() =>
-                            widget.api.deleteMcp(s.name, scope: s.scope)),
-                        icon: Icon(Icons.delete_outline,
-                            color: c.textMuted, size: 16),
-                        label: Text(tr('Xoá', 'Delete'),
-                            style: TextStyle(color: c.textMuted)),
-                      ),
                   ],
                 ),
+                if (_open.contains(x.name)) _details(x),
               ],
             ),
-          );
-        },
+      ],
+    );
+  }
+
+  /// A server opened in the list: its tools and what can be done to it.
+  Widget _details(McpServer x) {
+    final c = context.colors;
+    return Container(
+      color: c.surfaceAlt,
+      padding: const EdgeInsets.fromLTRB(14, 10, 8, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (x.tools.isNotEmpty)
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final t in x.tools)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: c.textPrimary.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(t.name,
+                        style: scMono(size: 11, color: c.textSecondary)),
+                  ),
+              ],
+            )
+          else
+            Text(tr('Chưa có tool — kết nối để tải danh sách',
+                    'No tools yet — connect to load them'),
+                style: TextStyle(color: c.textMuted, fontSize: 12)),
+          Row(
+            children: [
+              if (x.status == 'connected')
+                TextButton.icon(
+                  onPressed: () =>
+                      _action(() => widget.api.disconnectMcp(x.name)),
+                  icon: const Icon(Icons.link_off,
+                      color: AppTokens.warning, size: 16),
+                  label: Text(tr('Ngắt', 'Disconnect'),
+                      style: const TextStyle(color: AppTokens.warning)),
+                )
+              else
+                TextButton.icon(
+                  onPressed: () => _action(() => widget.api.connectMcp(x.name)),
+                  icon: const Icon(Icons.link,
+                      color: AppTokens.success, size: 16),
+                  label: Text(tr('Kết nối', 'Connect'),
+                      style: const TextStyle(color: AppTokens.success)),
+                ),
+              const Spacer(),
+              if (!x.builtin)
+                TextButton.icon(
+                  onPressed: () => _action(
+                      () => widget.api.deleteMcp(x.name, scope: x.scope)),
+                  icon: Icon(Icons.delete_outline,
+                      color: c.textMuted, size: 16),
+                  label: Text(tr('Xoá', 'Delete'),
+                      style: TextStyle(color: c.textMuted)),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -1541,6 +1494,7 @@ class _MarketplaceTab extends StatefulWidget {
 class _MarketplaceTabState extends State<_MarketplaceTab>
     with AutomaticKeepAliveClientMixin {
   List<MarketplaceSource> _sources = [];
+  String _query = '';
   bool _loading = true;
   String? _error;
 
@@ -1669,16 +1623,18 @@ class _MarketplaceTabState extends State<_MarketplaceTab>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final c = context.colors;
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: FloatingActionButton(
-        onPressed: _add,
-        backgroundColor: c.accent,
-        foregroundColor: const Color(0xFF0A0A17),
-        child: const Icon(Icons.add),
-      ),
-      body: _buildBody(),
+    return Column(
+      children: [
+        PluginTabHeader(
+          hint: tr('Tìm nguồn…', 'Search sources…'),
+          onQuery: (q) => setState(() => _query = q),
+          action: PluginHeaderAction(
+              label: tr('Thêm nguồn', 'Add source'),
+              icon: Icons.add,
+              onPressed: _add),
+        ),
+        Expanded(child: _buildBody()),
+      ],
     );
   }
 
@@ -1694,20 +1650,24 @@ class _MarketplaceTabState extends State<_MarketplaceTab>
             'Add a hub store, git or local source'),
       );
     }
+    final shown = _sources
+        .where((x) => pluginMatches(_query, [x.name, x.url ?? '', x.localPath]))
+        .toList();
     return RefreshIndicator(
       onRefresh: _load,
       color: c.accent,
       backgroundColor: c.surface,
       child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
-        itemCount: _sources.length,
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+        itemCount: shown.length,
         itemBuilder: (ctx, i) {
-          final s = _sources[i];
+          final s = shown[i];
           return Card(
-            color: c.surfaceAlt,
+            color: c.surface,
             margin: const EdgeInsets.only(bottom: 8),
+            clipBehavior: Clip.antiAlias,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(AppTokens.rCard),
               side: BorderSide(color: c.border),
             ),
             child: Theme(
@@ -1926,9 +1886,8 @@ class _SourcePluginsState extends State<_SourcePlugins> {
                             widget.source.id, p.name)),
                   )
                 else ...[
-                  Switch(
+                  PluginRowSwitch(
                     value: p.enabled,
-                    activeThumbColor: c.accent,
                     onChanged: (_) => _call(
                         p.name,
                         () => widget.api.toggleMarketplacePlugin(
@@ -2038,7 +1997,7 @@ class _HooksTabState extends State<_HooksTab>
               expands: true,
               textAlignVertical: TextAlignVertical.top,
               style: TextStyle(
-                  color: c.textPrimary, fontFamily: 'monospace', fontSize: 12),
+                  color: c.textPrimary, fontFamily: AppTokens.fontMono, fontSize: 12),
               decoration: InputDecoration(
                 hintText: tr('Cấu hình hooks (JSON)…',
                     'Hooks configuration (JSON)…'),

@@ -8,7 +8,7 @@ class AppTheme {
   static ThemeData dark() => _build(Brightness.dark, AppColors.dark);
   static ThemeData light() => _build(Brightness.light, AppColors.light);
 
-  // antd default font stack.
+  // System fonts behind the bundled Be Vietnam Pro.
   static const List<String> _fontStack = [
     '-apple-system',
     'BlinkMacSystemFont',
@@ -36,6 +36,7 @@ class AppTheme {
       colorScheme: scheme,
       scaffoldBackgroundColor: c.bg,
       canvasColor: c.surface,
+      fontFamily: AppTokens.fontSans,
       fontFamilyFallback: _fontStack,
       dividerColor: c.border,
       splashFactory: NoSplash.splashFactory, // antd has no ink ripple
@@ -71,6 +72,7 @@ class AppTheme {
       textTheme: antdText.apply(
         bodyColor: c.textPrimary,
         displayColor: c.textPrimary,
+        fontFamily: AppTokens.fontSans,
         fontFamilyFallback: _fontStack,
       ),
       appBarTheme: AppBarTheme(
@@ -79,7 +81,7 @@ class AppTheme {
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
-        titleTextStyle: TextStyle(
+        titleTextStyle: TextStyle(fontFamily: AppTokens.fontSans,
           color: c.textPrimary,
           fontSize: 17,
           fontWeight: FontWeight.w600,
@@ -104,7 +106,7 @@ class AppTheme {
               : const Color(0xFF000000).withValues(alpha: 0.85),
           borderRadius: BorderRadius.circular(AppTokens.rMd),
         ),
-        textStyle: const TextStyle(color: Colors.white, fontSize: 13),
+        textStyle: const TextStyle(fontFamily: AppTokens.fontSans, color: Colors.white, fontSize: 13),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
@@ -113,11 +115,11 @@ class AppTheme {
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(
             horizontal: AppTokens.s12, vertical: AppTokens.s12),
-        hintStyle: TextStyle(color: c.textMuted, fontSize: 14, height: 1.3),
-        labelStyle: TextStyle(color: c.textSecondary, fontSize: 14),
-        floatingLabelStyle: TextStyle(
+        hintStyle: TextStyle(fontFamily: AppTokens.fontSans, color: c.textMuted, fontSize: 14, height: 1.3),
+        labelStyle: TextStyle(fontFamily: AppTokens.fontSans, color: c.textSecondary, fontSize: 14),
+        floatingLabelStyle: TextStyle(fontFamily: AppTokens.fontSans,
             color: c.accent, fontSize: 13, fontWeight: FontWeight.w600),
-        helperStyle: TextStyle(color: c.textMuted, fontSize: 11, height: 1.4),
+        helperStyle: TextStyle(fontFamily: AppTokens.fontSans, color: c.textMuted, fontSize: 11, height: 1.4),
         prefixIconColor: c.textMuted,
         suffixIconColor: c.textMuted,
         border: border(c.borderStrong),
@@ -146,7 +148,7 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(9),
           ),
-          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+          textStyle: const TextStyle(fontFamily: AppTokens.fontSans, fontWeight: FontWeight.w600, fontSize: 14),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -159,7 +161,7 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(9),
           ),
-          textStyle: const TextStyle(fontWeight: FontWeight.w400, fontSize: 14),
+          textStyle: const TextStyle(fontFamily: AppTokens.fontSans, fontWeight: FontWeight.w400, fontSize: 14),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
@@ -170,7 +172,7 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppTokens.rMd),
           ),
-          textStyle: const TextStyle(fontSize: 14),
+          textStyle: const TextStyle(fontFamily: AppTokens.fontSans, fontSize: 14),
         ),
       ),
       switchTheme: SwitchThemeData(
@@ -187,7 +189,7 @@ class AppTheme {
           side: BorderSide(color: c.border),
           borderRadius: BorderRadius.circular(AppTokens.rLg),
         ),
-        textStyle: TextStyle(color: c.textPrimary, fontSize: 14),
+        textStyle: TextStyle(fontFamily: AppTokens.fontSans, color: c.textPrimary, fontSize: 14),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: c.surface,
@@ -210,8 +212,8 @@ class AppTheme {
         backgroundColor: c.surface,
         selectedItemColor: c.accent,
         unselectedItemColor: c.textMuted,
-        selectedLabelStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-        unselectedLabelStyle: const TextStyle(fontSize: 11),
+        selectedLabelStyle: const TextStyle(fontFamily: AppTokens.fontSans, fontSize: 11, fontWeight: FontWeight.w600),
+        unselectedLabelStyle: const TextStyle(fontFamily: AppTokens.fontSans, fontSize: 11),
         type: BottomNavigationBarType.fixed,
         elevation: 0,
       ),
@@ -220,13 +222,13 @@ class AppTheme {
         unselectedLabelColor: c.textSecondary,
         indicatorColor: c.accent,
         dividerColor: c.border,
-        labelStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 14),
+        labelStyle: const TextStyle(fontFamily: AppTokens.fontSans, fontWeight: FontWeight.w500, fontSize: 14),
       ),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: brightness == Brightness.dark
             ? c.surfaceAlt
             : const Color(0xFF1F1F1F),
-        contentTextStyle: const TextStyle(color: Colors.white, fontSize: 13),
+        contentTextStyle: const TextStyle(fontFamily: AppTokens.fontSans, color: Colors.white, fontSize: 13),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTokens.rMd),

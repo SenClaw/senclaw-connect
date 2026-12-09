@@ -1,5 +1,6 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import '../../util/format.dart';
 import '../../models/usage_models.dart';
 import '../../services/language_service.dart';
 import '../../services/relay_manager.dart';
@@ -165,7 +166,7 @@ class _UsageScreenState extends State<UsageScreen> {
             ),
             const SizedBox(height: 2),
             Text(
-              '${_compact(t.totalTokens)} tok · ${t.calls}',
+              '${compactCount(t.totalTokens)} tok · ${t.calls}',
               style: TextStyle(color: c.textSecondary, fontSize: 11),
             ),
             // Tokens on an unpriced model are real spend the cost line does
@@ -174,8 +175,8 @@ class _UsageScreenState extends State<UsageScreen> {
               const SizedBox(height: 4),
               Text(
                 tr(
-                  '${_compact(t.unpricedTokens)} chưa có giá',
-                  '${_compact(t.unpricedTokens)} unpriced',
+                  '${compactCount(t.unpricedTokens)} chưa có giá',
+                  '${compactCount(t.unpricedTokens)} unpriced',
                 ),
                 style: const TextStyle(
                     color: AppTokens.warning, fontSize: 10),
@@ -369,7 +370,7 @@ class _UsageScreenState extends State<UsageScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '${_compact(r.totals.totalTokens)} tok · '
+                    '${compactCount(r.totals.totalTokens)} tok · '
                     '${r.totals.calls} ${tr("lượt", "calls")}',
                     style: TextStyle(color: c.textMuted, fontSize: 11),
                   ),
@@ -488,8 +489,3 @@ String _money(double usd) {
   return '\$${usd.toStringAsFixed(2)}';
 }
 
-String _compact(int n) {
-  if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(1)}M';
-  if (n >= 1000) return '${(n / 1000).toStringAsFixed(1)}K';
-  return '$n';
-}

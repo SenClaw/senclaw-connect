@@ -23,6 +23,19 @@ class SessionInfo {
   /// (i.e. where new messages are filed).
   final bool active;
 
+  /// A chat from an earlier pairing (another relay channel id): readable,
+  /// never made active, since a reply there reaches no device.
+  final bool readOnly;
+
+  /// Where a read-only chat came from: `app` (a Connect phone or an earlier
+  /// pairing), `web` (web console or desktop), `channel` (Telegram, …).
+  final String source;
+
+  /// Someone else's chat this device may still send into (the level's
+  /// "write into every chat"); false for its own sessions, which are not
+  /// [readOnly] anyway.
+  final bool writable;
+
   const SessionInfo({
     required this.jid,
     required this.name,
@@ -30,6 +43,9 @@ class SessionInfo {
     this.groupType = 'chat',
     this.lastActivity,
     this.active = false,
+    this.readOnly = false,
+    this.source = 'app',
+    this.writable = false,
   });
 
   /// The default (non-deletable) session has no `:s-<id>` suffix.
@@ -44,5 +60,8 @@ class SessionInfo {
         groupType: (json['groupType'] ?? 'chat').toString(),
         lastActivity: (json['lastActivity'] as num?)?.toInt(),
         active: json['active'] == true,
+        readOnly: json['readOnly'] == true,
+        source: (json['source'] ?? 'app').toString(),
+        writable: json['writable'] == true,
       );
 }

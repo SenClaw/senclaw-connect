@@ -144,6 +144,13 @@ class SpaceEmail {
 class SpaceSchedule {
   final String id;
   final String groupFolder;
+
+  /// The chat the schedule's runs land in (`schedule:<…>` for a recurring
+  /// schedule, the chat it was set from for an older one); '' if not sent.
+  final String chatJid;
+
+  /// Display name the daemon derives (session name, else the prompt).
+  final String label;
   final String prompt;
   final String scheduleType; // 'cron' | 'interval' | 'once'
   final String scheduleValue;
@@ -151,26 +158,39 @@ class SpaceSchedule {
   final String? nextRun;
   final String? lastRun;
 
+  /// Outcome of the latest run: 'success' | 'error', null before the first.
+  final String? lastStatus;
+
   const SpaceSchedule({
     required this.id,
     required this.groupFolder,
+    this.chatJid = '',
+    this.label = '',
     required this.prompt,
     required this.scheduleType,
     required this.scheduleValue,
     required this.status,
     this.nextRun,
     this.lastRun,
+    this.lastStatus,
   });
+
+  /// Runs on its schedule ('pending' is an older daemon's name for active).
+  bool get isActive => status == 'active' || status == 'pending';
+  bool get isPaused => status == 'paused';
 
   factory SpaceSchedule.fromJson(Map<String, dynamic> j) => SpaceSchedule(
     id: (j['id'] ?? '').toString(),
     groupFolder: (j['group_folder'] ?? '').toString(),
+    chatJid: (j['chat_jid'] ?? '').toString(),
+    label: (j['label'] ?? '').toString(),
     prompt: (j['prompt'] ?? '').toString(),
     scheduleType: (j['schedule_type'] ?? '').toString(),
     scheduleValue: (j['schedule_value'] ?? '').toString(),
     status: (j['status'] ?? '').toString(),
     nextRun: j['next_run'] as String?,
     lastRun: j['last_run'] as String?,
+    lastStatus: j['last_status'] as String?,
   );
 }
 
@@ -206,6 +226,45 @@ class SpaceApp {
       );
 }
 
+/// One app's process state (`GET /api/space/apps/status`, camelCase).
+///
+/// `kind` is `server` for an app with its own process, which can be started
+/// and stopped; anything else is served by the daemon and is always up.
+class SpaceAppRuntime {
+  final String id;
+  final String kind;
+  final bool running;
+
+  /// Stopped by a person, not crashed: a background app stays down until
+  /// started again.
+  final bool userStopped;
+
+  const SpaceAppRuntime(
+      {required this.id,
+      this.kind = '',
+      this.running = false,
+      this.userStopped = false});
+
+  bool get canStartStop => kind == 'server';
+
+  factory SpaceAppRuntime.fromJson(Map<String, dynamic> j) => SpaceAppRuntime(
+        id: (j['id'] ?? '').toString(),
+        kind: (j['kind'] ?? '').toString(),
+        running: j['running'] == true,
+        userStopped: j['userStopped'] == true,
+      );
+
+  /// `{apps: [...]}` → by app id. Anything else is an empty map.
+  static Map<String, SpaceAppRuntime> parseStatus(Object? body) {
+    final apps = body is Map ? body['apps'] : null;
+    return {
+      for (final m in (apps is List ? apps : const []).whereType<Map>())
+        if ('${m['id'] ?? ''}'.isNotEmpty)
+          '${m['id']}': SpaceAppRuntime.fromJson(m.cast<String, dynamic>()),
+    };
+  }
+}
+
 /// Hub update status for one installed Space App
 /// (`GET /api/space/apps/updates`, camelCase).
 class AppUpdateStatus {
@@ -227,4 +286,18 @@ class AppUpdateStatus {
         latest: j['latest'] as String?,
         hasUpdate: j['hasUpdate'] as bool? ?? false,
       );
+}
+
+/// The chat a schedule's runs land in, or null when the daemon names none.
+/// Its `chat_jid` first; else a recurring schedule's own chat, which the
+/// daemon keeps at jid `schedule:<k>` beside folder `schedule_<k>` (`<k>` is
+/// not the schedule's id).
+String? scheduleChatJid(SpaceSchedule x) {
+  // Some older rows hold a folder name ('default') here, not a jid.
+  if (x.chatJid.contains(':')) return x.chatJid;
+  const folderPrefix = 'schedule_';
+  if (x.groupFolder.startsWith(folderPrefix)) {
+    return 'schedule:${x.groupFolder.substring(folderPrefix.length)}';
+  }
+  return null;
 }

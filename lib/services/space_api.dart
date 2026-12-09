@@ -129,10 +129,21 @@ class SpaceApi {
   }) =>
       _api.post('/api/space/schedules', body: {
         'prompt': prompt,
+        // The daemon reads a raw expression from `cron_advanced`; `cron` is
+        // kept for daemons that predate it.
+        'cron_advanced': cron,
         'cron': cron,
         'group_folder': groupFolder,
         'chat_jid': chatJid,
       });
+
+  /// Pause (`paused`) or resume (`active`) a schedule.
+  Future<void> setScheduleStatus(String id, String status) =>
+      _api.patch('/api/space/schedules/$id', body: {'status': status});
+
+  /// Fire a schedule on the scheduler's next tick.
+  Future<void> runScheduleNow(String id) =>
+      _api.post('/api/space/schedules/$id/run-now');
 
   /// Cancel needs the owning group_folder in the request body.
   Future<void> cancelSchedule(String id, String groupFolder) =>
@@ -199,6 +210,18 @@ class SpaceApi {
 
   Future<void> restartApp(String id) =>
       _api.post('/api/space/apps/$id/restart');
+
+  /// Which installed apps are running, by id.
+  Future<Map<String, SpaceAppRuntime>> appStatuses() async =>
+      SpaceAppRuntime.parseStatus(await _api.get('/api/space/apps/status'));
+
+  Future<void> startApp(String id) => _api.post('/api/space/apps/$id/start');
+
+  /// Returns the daemon's note on what "stopped" means for this app's mode.
+  Future<String> stopApp(String id) async {
+    final r = await _api.post('/api/space/apps/$id/stop');
+    return r is Map ? '${r['note'] ?? ''}' : '';
+  }
 
   Future<String> appLogs(String id) async {
     final obj = await _api.getObject('/api/space/apps/$id/logs');

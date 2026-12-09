@@ -6,6 +6,7 @@ import '../../services/space_api.dart';
 import '../../services/language_service.dart';
 import '../../services/relay_manager.dart';
 import '../../widgets/ui/hub_scaffold.dart';
+import '../../widgets/ui/sc_widgets.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/states.dart';
 
@@ -45,26 +46,30 @@ class _CalendarScreenState extends State<CalendarScreen>
             ),
           ],
         ),
-        bottom: TabBar(
-          controller: _tabs,
-          indicatorColor: c.accent,
-          labelColor: c.accent,
-          unselectedLabelColor: c.textMuted,
-          tabs: [
-            Tab(
-                icon: const Icon(Icons.view_list_outlined),
-                text: tr('Danh sách', 'List')),
-            Tab(
-                icon: const Icon(Icons.calendar_month_outlined),
-                text: tr('Lịch', 'Calendar')),
-          ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(44),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: AnimatedBuilder(
+                animation: _tabs,
+                builder: (_, _) => ScSegmented(
+                  dense: true,
+                  labels: [tr('Theo ngày', 'By day'), tr('Danh sách', 'List')],
+                  index: _tabs.index,
+                  onChanged: _tabs.animateTo,
+                ),
+              ),
+            ),
+          ),
         ),
       ),
       body: Container(
         decoration: BoxDecoration(color: c.bg),
         child: TabBarView(
           controller: _tabs,
-          children: const [_CalendarTab(), _CalendarGrid()],
+          children: const [_CalendarGrid(), _CalendarTab()],
         ),
       ),
     );
@@ -85,7 +90,8 @@ class _CalendarGridState extends State<_CalendarGrid>
   List<SpaceEvent> _events = [];
   bool _loading = true;
   String? _error;
-  CalendarFormat _format = CalendarFormat.month;
+  // A week strip first, as in the design; month and two weeks stay a tap away.
+  CalendarFormat _format = CalendarFormat.week;
   DateTime _focused = DateTime.now();
   DateTime _selected = DateTime.now();
 
@@ -177,13 +183,8 @@ class _CalendarGridState extends State<_CalendarGrid>
     if (_error != null) return ErrorState(message: _error!, onRetry: _load);
     return Scaffold(
       backgroundColor: Colors.transparent,
-      floatingActionButton: FloatingActionButton(
-        heroTag: 'calendar-grid-fab',
-        onPressed: _addForSelected,
-        backgroundColor: c.accent,
-        foregroundColor: const Color(0xFF0A0A17),
-        child: const Icon(Icons.add),
-      ),
+      floatingActionButton: hubCreateFab(context,
+          onPressed: _addForSelected, heroTag: 'calendar-grid-fab'),
       body: Column(
         children: [
           Card(
@@ -413,16 +414,10 @@ class _CalendarTabState extends State<_CalendarTab>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final c = context.colors;
     return Scaffold(
       backgroundColor: Colors.transparent,
-      floatingActionButton: FloatingActionButton(
-        heroTag: 'calendar-list-fab',
-        onPressed: _create,
-        backgroundColor: c.accent,
-        foregroundColor: const Color(0xFF0A0A17),
-        child: const Icon(Icons.add),
-      ),
+      floatingActionButton: hubCreateFab(context,
+          onPressed: _create, heroTag: 'calendar-list-fab'),
       body: _buildBody(),
     );
   }

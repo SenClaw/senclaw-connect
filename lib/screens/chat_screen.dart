@@ -11,6 +11,7 @@ import '../models/session_model.dart';
 import '../services/relay_service.dart';
 import '../services/relay_manager.dart';
 import '../services/config_service.dart';
+import '../core/shell_tab.dart';
 import '../services/chat_api.dart';
 import '../services/language_service.dart';
 import '../services/local_cache.dart';
@@ -21,6 +22,8 @@ import '../services/workbench_store.dart';
 import '../theme/tokens.dart';
 import '../services/pending_interactions.dart';
 import '../widgets/interaction_cards.dart';
+import '../services/tool_activity.dart';
+import '../widgets/chat/agent_activity.dart';
 import '../widgets/markdown_text.dart';
 import '../widgets/widget_card.dart';
 import 'agent_select_screen.dart';
@@ -35,16 +38,14 @@ class ChatMessage {
   final bool isHistory;
   final DateTime? timestamp;
   final Duration? latency;
-  final String role; // 'user', 'agent', 'other', 'tool', 'permission', 'question', 'form', 'plan'
+  final String
+  role; // 'user', 'agent', 'other', 'tool', 'permission', 'question', 'form', 'plan'
 
-  // Tool-execution card fields (role == 'tool').
-  final String? toolName;
-  final String? toolSummary;
-  /// The model's own one-line account of what this step is for, sent by the
-  /// daemon for tools that take a `description` (`Bash`, `Task`). Empty for
-  /// every other tool — the step then shows the tool's verb instead.
-  final String? toolDescription;
-  final bool toolOk;
+  /// The tool call this row shows (role == 'tool').
+  final ToolStep? step;
+
+  /// For a live tool row: the id of its synced server copy, once matched.
+  String? serverId;
 
   // Interaction card fields (role == 'permission' | 'question').
   final String? requestId;
@@ -59,10 +60,7 @@ class ChatMessage {
     this.timestamp,
     this.latency,
     String? role,
-    this.toolName,
-    this.toolSummary,
-    this.toolDescription,
-    this.toolOk = true,
+    this.step,
     this.requestId,
     this.interaction,
     this.resolved = false,
@@ -123,8 +121,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _sttAvailable = false;
   bool _recording = false;
 
-  static final _dataUrlRe =
-      RegExp(r'data:image/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]+');
+  static final _dataUrlRe = RegExp(
+    r'data:image/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]+',
+  );
 
   final List<ChatMessage> _messages = [];
   bool _isTyping = false;
@@ -132,6 +131,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   List<AgentInfo> _agents = [];
   AgentInfo? _selectedAgent;
   String _agentState = '';
+
+  /// The agent's todo list, from its last TodoWrite in this session.
+  List<AgentTodo> _todos = const [];
   bool _agentLoaded = false;
   int _currentPage = 1;
   bool _hasMoreHistory = true;
@@ -156,8 +158,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       setState(() {
         _loadTimedOut = true;
         _statusText = tr(
-            'Thiếu dữ liệu ghép cặp — hãy quét lại mã QR để kết nối.',
-            'Missing pairing data — scan the QR code again to connect.');
+          'Thiếu dữ liệu ghép cặp — hãy quét lại mã QR để kết nối.',
+          'Missing pairing data — scan the QR code again to connect.',
+        );
       });
       return;
     }
@@ -180,51 +183,57 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       unawaited(WorkbenchStore().loadCached(_chatJid!));
     }
 
-    _subs.add(relay.incomingMessages.listen((text) {
-      if (!mounted) return;
-      Log.d(
-        '[Chat] Tin nhắn mới từ agent: "${text.length > 60 ? text.substring(0, 60) : text}…"',
-      );
+    _subs.add(
+      relay.incomingMessages.listen((text) {
+        if (!mounted) return;
+        Log.d(
+          '[Chat] Tin nhắn mới từ agent: "${text.length > 60 ? text.substring(0, 60) : text}…"',
+        );
 
-      Duration? latency;
-      if (_lastSendTime != null) {
-        latency = DateTime.now().difference(_lastSendTime!);
-        _lastSendTime = null; // reset sau khi nhận được chunk đầu tiên
-      }
+        Duration? latency;
+        if (_lastSendTime != null) {
+          latency = DateTime.now().difference(_lastSendTime!);
+          _lastSendTime = null; // reset sau khi nhận được chunk đầu tiên
+        }
 
-      setState(
-        () => _messages.add(
-          ChatMessage(
-            text,
-            false,
-            latency: latency,
-            timestamp: DateTime.now(),
-            role: 'agent',
+        setState(
+          () => _messages.add(
+            ChatMessage(
+              text,
+              false,
+              latency: latency,
+              timestamp: DateTime.now(),
+              role: 'agent',
+            ),
           ),
-        ),
-      );
-      // A reply is activity: keep the busy watchdog fresh, and pull the
-      // server-authoritative row into the local cache shortly after.
-      _restartBusyWatchdog();
-      _scheduleDeltaSync();
-      _scrollToBottom();
-    }));
+        );
+        // A reply is activity: keep the busy watchdog fresh, and pull the
+        // server-authoritative row into the local cache shortly after.
+        _restartBusyWatchdog();
+        _scheduleDeltaSync();
+        _followNewRow();
+      }),
+    );
 
-    _subs.add(relay.typingUpdates.listen((typing) {
-      if (!mounted) return;
-      setState(() => _isTyping = typing);
-      _restartBusyWatchdog();
-    }));
+    _subs.add(
+      relay.typingUpdates.listen((typing) {
+        if (!mounted) return;
+        setState(() => _isTyping = typing);
+        _restartBusyWatchdog();
+      }),
+    );
 
     // Events emitted while the relay socket was down (~50s reconnect cycle)
     // are lost — on every (re)connect reconcile agent state + message delta.
-    _subs.add(relay.connectionUpdates.listen((connected) {
-      if (!mounted || !connected) return;
-      // A reconnect can hand the manager a new RelayService, whose event
-      // stream the store is not subscribed to yet.
-      WorkbenchStore().restart();
-      unawaited(_onRelayConnected());
-    }));
+    _subs.add(
+      relay.connectionUpdates.listen((connected) {
+        if (!mounted || !connected) return;
+        // A reconnect can hand the manager a new RelayService, whose event
+        // stream the store is not subscribed to yet.
+        WorkbenchStore().restart();
+        unawaited(_onRelayConnected());
+      }),
+    );
 
     _subs.add(relay.inboundFiles.listen(_onInboundFile));
     _subs.add(relay.agentListUpdates.listen(_onAgentList));
@@ -273,10 +282,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         _statusText = hubOk
             ? tr(
                 'Hub đã kết nối — chưa có SenClaw trên kênh này. Hãy chạy SenClaw với relay tới cùng hub.',
-                'Hub connected — no SenClaw on this channel yet. Run SenClaw with a relay to the same hub.')
+                'Hub connected — no SenClaw on this channel yet. Run SenClaw with a relay to the same hub.',
+              )
             : tr(
                 'Không nhận được phản hồi từ hub — kiểm tra mạng, domain và ghép cặp (token/kênh).',
-                'No response from the hub — check network, domain and pairing (token/channel).');
+                'No response from the hub — check network, domain and pairing (token/channel).',
+              );
       });
     });
   }
@@ -315,10 +326,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       _agentLoaded = true;
       _loadTimedOut = false;
       _statusText = agents.isEmpty
-          ? tr('Không có profile nào được bind với kênh này',
-              'No profile is bound to this channel')
-          : tr('Đã tải ${agents.length} profile',
-              'Loaded ${agents.length} profiles');
+          ? tr(
+              'Không có profile nào được bind với kênh này',
+              'No profile is bound to this channel',
+            )
+          : tr(
+              'Đã tải ${agents.length} profile',
+              'Loaded ${agents.length} profiles',
+            );
     });
 
     if (agents.isEmpty) return;
@@ -410,8 +425,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       // Re-sort the whole conversation by real (parsed) time so positions line
       // up oldest → newest.
       final epoch0 = DateTime.fromMillisecondsSinceEpoch(0);
-      _messages.sort((a, b) =>
-          (a.timestamp ?? epoch0).compareTo(b.timestamp ?? epoch0));
+      _messages.sort(
+        (a, b) => (a.timestamp ?? epoch0).compareTo(b.timestamp ?? epoch0),
+      );
       _isLoadingMore = false;
       if (history.isEmpty || history.length < 20) {
         _hasMoreHistory = false;
@@ -429,22 +445,32 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void _onApiEvent(ApiEvent event) {
     if (!mounted) return;
     final data = event.data;
+    // Another chat this device has open (a web or desktop session) sends its
+    // events down the same stream; they belong to that screen, not this one.
+    if (data is Map) {
+      final jid = (data['groupJid'] ?? data['chatJid'] ?? '').toString();
+      if (jid.isNotEmpty && _chatJid != null && jid != _chatJid) return;
+    }
     if (event.topic == 'tool:execution' && data is Map) {
-      final m = data.cast<String, dynamic>();
+      final step = ToolStep.fromEvent(data.cast<String, dynamic>());
+      final todos = todosFromStep(step);
       setState(() {
-        _messages.add(ChatMessage(
-          '',
-          false,
-          role: 'tool',
-          timestamp: DateTime.now(),
-          toolName: (m['toolName'] ?? 'tool').toString(),
-          toolSummary: (m['summary'] ?? m['title'] ?? '').toString(),
-          toolDescription: (m['description'] ?? '').toString(),
-          toolOk: m['ok'] as bool? ?? true,
-        ));
+        _messages.add(
+          ChatMessage(
+            '',
+            false,
+            role: 'tool',
+            // The daemon's own time, so the synced copy of this row matches it.
+            timestamp:
+                DateTime.tryParse((data['ts'] ?? '').toString())?.toLocal() ??
+                DateTime.now(),
+            step: step,
+          ),
+        );
+        if (todos != null) _todos = todos;
       });
       _restartBusyWatchdog(); // tool activity — the agent is alive
-      _scrollToBottom();
+      _followNewRow();
     } else if (event.topic == 'agent:state' && data is Map) {
       setState(() => _agentState = (data['state'] ?? '').toString());
       _restartBusyWatchdog();
@@ -460,8 +486,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     } else if (event.topic == 'form:resolved' && data is Map) {
       _markResolved((data['requestId'] ?? '').toString(), null);
     } else if (event.topic == 'permission:resolved' && data is Map) {
-      _markResolved((data['requestId'] ?? '').toString(),
-          (data['optionLabel'] ?? data['optionKey'] ?? '').toString());
+      _markResolved(
+        (data['requestId'] ?? '').toString(),
+        (data['optionLabel'] ?? data['optionKey'] ?? '').toString(),
+      );
     } else if (event.topic == 'question:resolved' && data is Map) {
       _markResolved((data['requestId'] ?? '').toString(), null);
     } else if (event.topic == 'chat:widget' && data is Map) {
@@ -470,8 +498,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final m = data.cast<String, dynamic>();
       final widgetSpec = m['widget'];
       if (widgetSpec is Map) {
-        _addInteraction('widget', 'widget:${m['id'] ?? ''}',
-            widgetSpec.cast<String, dynamic>());
+        _addInteraction(
+          'widget',
+          'widget:${m['id'] ?? ''}',
+          widgetSpec.cast<String, dynamic>(),
+        );
       }
     } else if (event.topic == 'plan:exit:request' && data is Map) {
       final m = data.cast<String, dynamic>();
@@ -488,22 +519,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   String _planKey(Map<String, dynamic> m) =>
       '${m['groupJid'] ?? ''}|${m['agentId'] ?? 'main'}';
 
-  void _addInteraction(String role, String requestId, Map<String, dynamic> data) {
+  void _addInteraction(
+    String role,
+    String requestId,
+    Map<String, dynamic> data,
+  ) {
     if (requestId.isEmpty) return;
     // Avoid duplicate cards (snapshot replay / re-broadcast).
     if (_messages.any((m) => m.requestId == requestId)) return;
-    PendingInteractions.instance.add(role, requestId, data);
+    PendingInteractions.instance.add(role, requestId, data, chatJid: _chatJid);
     setState(() {
-      _messages.add(ChatMessage(
-        '',
-        false,
-        role: role,
-        timestamp: DateTime.now(),
-        requestId: requestId,
-        interaction: data,
-      ));
+      _messages.add(
+        ChatMessage(
+          '',
+          false,
+          role: role,
+          timestamp: DateTime.now(),
+          requestId: requestId,
+          interaction: data,
+        ),
+      );
     });
-    _scrollToBottom();
+    _scrollToBottom(); // a request waits on the user: always show it
   }
 
   void _markResolved(String requestId, String? label) {
@@ -520,7 +557,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _respondPermission(
-      ChatMessage msg, String key, String label) async {
+    ChatMessage msg,
+    String key,
+    String label,
+  ) async {
     setState(() {
       msg.resolved = true;
       msg.resolvedText = label;
@@ -530,39 +570,51 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       await ChatApi().respondPermission(msg.requestId!, key);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(
-                content:
-                    Text(tr('Lỗi gửi phản hồi: $e', 'Error sending response: $e'))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              tr('Lỗi gửi phản hồi: $e', 'Error sending response: $e'),
+            ),
+          ),
+        );
       }
     }
   }
 
   Future<void> _respondQuestion(
-      ChatMessage msg, Map<String, dynamic> answers) async {
+    ChatMessage msg,
+    Map<String, dynamic> answers,
+  ) async {
     setState(() => msg.resolved = true);
     PendingInteractions.instance.resolve(msg.requestId!);
     try {
       await ChatApi().respondQuestion(msg.requestId!, answers);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(
-                content:
-                    Text(tr('Lỗi gửi trả lời: $e', 'Error sending answer: $e'))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              tr('Lỗi gửi trả lời: $e', 'Error sending answer: $e'),
+            ),
+          ),
+        );
       }
     }
   }
 
   Future<void> _respondForm(
-      ChatMessage msg, Map<String, dynamic> values, bool submitted) async {
+    ChatMessage msg,
+    Map<String, dynamic> values,
+    bool submitted,
+  ) async {
     setState(() => msg.resolved = true);
     try {
       await ChatApi().respondForm(msg.requestId!, values, submitted: submitted);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Lỗi gửi biểu mẫu: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Lỗi gửi biểu mẫu: $e')));
       }
     }
   }
@@ -579,12 +631,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       await ChatApi().respondPlan(groupJid, agentId, selected);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(
-                content: Text(
-                    tr('Lỗi gửi lựa chọn: $e', 'Error sending selection: $e'))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              tr('Lỗi gửi lựa chọn: $e', 'Error sending selection: $e'),
+            ),
+          ),
+        );
       }
     }
+  }
+
+  /// "Todo 3/5 · item" for the reasoning the agent is writing now: only the
+  /// newest message while it works, since a finished line has no record of
+  /// which todo it served.
+  String? _liveTodoFor(ChatMessage msg) {
+    if (!_agentBusy || _messages.isEmpty || !identical(_messages.last, msg)) {
+      return null;
+    }
+    final cur = currentTodo(_todos);
+    if (cur == null) return null;
+    return 'Todo ${cur.$1}/${_todos.length} · ${cur.$2.label}';
   }
 
   bool get _agentBusy {
@@ -620,7 +687,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     var state = 'idle';
     try {
       state = _stateForThisChat(await _chatApi.fetchAgentStates());
-    } catch (_) {/* daemon unreachable — clear rather than spin forever */}
+    } catch (_) {
+      /* daemon unreachable — clear rather than spin forever */
+    }
     if (!mounted) return;
     Log.i('[Chat] Busy watchdog: đối chiếu trạng thái → "$state"');
     setState(() {
@@ -682,6 +751,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final rows = await _chatApi.fetchHistoryAfter(
         jid,
         cursor > 0 ? cursor - 1 : 0,
+        includeTools: true,
       );
       if (rows.isEmpty) return;
 
@@ -707,13 +777,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final added = <ChatMessage>[];
       for (final r in rows) {
         if (r.id.isEmpty || !_seenMessageIds.add(r.id)) continue;
+        if (r.role == 'tool') {
+          if (r.step == null || _matchesRecentLiveTool(r)) continue;
+          added.add(
+            ChatMessage(
+              '',
+              false,
+              role: 'tool',
+              timestamp: DateTime.fromMillisecondsSinceEpoch(r.ts),
+              step: r.step,
+            ),
+          );
+          continue;
+        }
         if (_matchesRecentLiveBubble(r)) continue;
-        added.add(ChatMessage(
-          r.content,
-          r.role == 'user',
-          timestamp: DateTime.fromMillisecondsSinceEpoch(r.ts),
-          role: r.role,
-        ));
+        added.add(
+          ChatMessage(
+            r.content,
+            r.role == 'user',
+            timestamp: DateTime.fromMillisecondsSinceEpoch(r.ts),
+            role: r.role,
+          ),
+        );
       }
       Log.i(
         '[Chat] Delta sync: ${rows.length} tin từ server, ${added.length} tin mới hiển thị',
@@ -722,10 +807,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final epoch0 = DateTime.fromMillisecondsSinceEpoch(0);
       setState(() {
         _messages.addAll(added);
-        _messages.sort((a, b) =>
-            (a.timestamp ?? epoch0).compareTo(b.timestamp ?? epoch0));
+        _messages.sort(
+          (a, b) => (a.timestamp ?? epoch0).compareTo(b.timestamp ?? epoch0),
+        );
       });
-      _scrollToBottom();
+      _followNewRow();
     } catch (e) {
       Log.w('[Chat] Delta sync lỗi: $e');
     } finally {
@@ -753,14 +839,37 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return false;
   }
 
+  /// True when a synced tool row is a step already shown live: same tool and
+  /// title, stamped within a few seconds (live rows carry no server id).
+  /// The live row takes the id, so a second synced copy is not swallowed.
+  bool _matchesRecentLiveTool(ChatHistoryEntry r) {
+    final step = r.step!;
+    final at = DateTime.fromMillisecondsSinceEpoch(r.ts);
+    final start = _messages.length > 80 ? _messages.length - 80 : 0;
+    for (var i = _messages.length - 1; i >= start; i--) {
+      final m = _messages[i];
+      final s = m.step;
+      if (m.role != 'tool' || m.isHistory || m.serverId != null || s == null) {
+        continue;
+      }
+      if (s.name != step.name || s.title != step.title) continue;
+      final ts = m.timestamp;
+      if (ts == null || ts.difference(at).inSeconds.abs() > 5) continue;
+      m.serverId = r.id;
+      return true;
+    }
+    return false;
+  }
+
   /// Cache-first history load for the selected agent: render cached rows
   /// instantly, then fetch only the delta. Falls back to the legacy full
   /// page-1 HISTORY_REQ control frame when the cache is empty (first run,
   /// or web where sqflite is unavailable).
   Future<void> _loadHistoryForSelected() async {
     final jid = _chatJid;
-    final cached =
-        jid == null ? const <CachedMessage>[] : await _cache.getMessages(jid);
+    final cached = jid == null
+        ? const <CachedMessage>[]
+        : await _cache.getMessages(jid);
     if (!mounted) return;
 
     if (cached.isEmpty) {
@@ -773,19 +882,38 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       setState(() {
         for (final m in cached) {
           if (m.id.isNotEmpty) _seenMessageIds.add(m.id);
-          _messages.add(ChatMessage(
-            m.content,
-            m.role == 'user',
-            isHistory: true,
-            timestamp: DateTime.fromMillisecondsSinceEpoch(m.ts),
-            role: m.role,
-          ));
+          if (m.role == 'tool') {
+            final step = ChatHistoryEntry.stepOf(m.role, m.content);
+            if (step == null) continue;
+            _messages.add(
+              ChatMessage(
+                '',
+                false,
+                isHistory: true,
+                timestamp: DateTime.fromMillisecondsSinceEpoch(m.ts),
+                role: 'tool',
+                step: step,
+              ),
+            );
+            continue;
+          }
+          _messages.add(
+            ChatMessage(
+              m.content,
+              m.role == 'user',
+              isHistory: true,
+              timestamp: DateTime.fromMillisecondsSinceEpoch(m.ts),
+              role: m.role,
+            ),
+          );
         }
         // Approximate the server page the cache already covers so "load
         // more" continues with older pages (overlap dedups by id).
         _currentPage = (cached.length / 20).ceil().clamp(1, 1 << 20);
-        _statusText = tr('Đã tải ${cached.length} tin từ bộ nhớ đệm',
-            'Loaded ${cached.length} messages from cache');
+        _statusText = tr(
+          'Đã tải ${cached.length} tin từ bộ nhớ đệm',
+          'Loaded ${cached.length} messages from cache',
+        );
       });
       _scrollToBottom(animate: false);
     }
@@ -812,10 +940,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       _selectedAgent = agent;
       _currentPage = 1;
       _hasMoreHistory = true;
+      _todos = const [];
       _messages.clear();
       _seenMessageIds.clear();
-      _statusText = tr('Đang tải lịch sử cho "${agent.name}"…',
-          'Loading history for "${agent.name}"…');
+      _statusText = tr(
+        'Đang tải lịch sử cho "${agent.name}"…',
+        'Loading history for "${agent.name}"…',
+      );
     });
 
     _config.setSelectedAgentFolder(agent.folder);
@@ -840,8 +971,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     Log.i('[Chat] Người dùng yêu cầu tải lại danh sách agent');
     setState(() {
       _agentLoaded = false;
-      _statusText =
-          tr('Đang tải lại danh sách profile…', 'Reloading profile list…');
+      _statusText = tr(
+        'Đang tải lại danh sách profile…',
+        'Reloading profile list…',
+      );
     });
     _relay?.sendControl(RelayControlType.agentListReq, '{}');
   }
@@ -889,25 +1022,49 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       setState(() {
         _loadTimedOut = true;
         _statusText = tr(
-            'Vẫn chưa nhận được phản hồi — kiểm tra mạng và SenClaw daemon.',
-            'Still no response — check the network and the SenClaw daemon.');
+          'Vẫn chưa nhận được phản hồi — kiểm tra mạng và SenClaw daemon.',
+          'Still no response — check the network and the SenClaw daemon.',
+        );
       });
     });
   }
 
+  /// Scroll to the newest message. A jump (opening the chat, a history load)
+  /// lands again at 120ms and 350ms, as on desktop: markdown, code and images
+  /// size themselves after the first frame and would leave the view stranded
+  /// above the last message.
   void _scrollToBottom({bool animate = true}) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scrollController.hasClients) return;
+    void go(bool animate) {
+      if (!mounted || !_scrollController.hasClients) return;
       final max = _scrollController.position.maxScrollExtent;
-      // Initial history load jumps instantly (no 250ms slide / flicker); live
-      // messages animate.
       if (animate) {
-        _scrollController.animateTo(max,
-            duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+        _scrollController.animateTo(
+          max,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
       } else {
         _scrollController.jumpTo(max);
       }
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      go(animate);
+      if (animate) return;
+      for (final ms in const [120, 350]) {
+        Future.delayed(Duration(milliseconds: ms), () => go(false));
+      }
     });
+  }
+
+  /// Follow something that arrived (a reply, a tool step, a synced row) only
+  /// when the view is already near the bottom — someone scrolled up to read
+  /// history is left where they are, as on desktop. Checked before the new row
+  /// is laid out, so the old extent is the one measured.
+  void _followNewRow() {
+    if (!_scrollController.hasClients) return _scrollToBottom();
+    final pos = _scrollController.position;
+    if (pos.maxScrollExtent - pos.pixels < 240) _scrollToBottom();
   }
 
   Future<void> _openAgentPicker() async {
@@ -931,16 +1088,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       MaterialPageRoute(builder: (_) => NewChatScreen(agents: _agents)),
     );
     if (result == null || !mounted) return;
-    final agent =
-        _agents.where((a) => a.folder == result.agentFolder).firstOrNull;
+    final agent = _agents
+        .where((a) => a.folder == result.agentFolder)
+        .firstOrNull;
     final name = agent?.name ?? tr('Phiên mới', 'New session');
     // Create a fresh session; the daemon makes it active and re-sends the
     // session list, which [_reconcileSession] follows.
-    ref.read(sessionsProvider.notifier).create(
-          folder: result.agentFolder,
-          name: name,
-          mode: result.mode,
-        );
+    ref
+        .read(sessionsProvider.notifier)
+        .create(folder: result.agentFolder, name: name, mode: result.mode);
     // Clear any explicit selection so the chat follows the new active session.
     ref.read(selectedSessionJidProvider.notifier).state = null;
     final text = result.message.trim();
@@ -957,7 +1113,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final selected = ref.read(selectedSessionJidProvider);
     final sessions = ref.read(sessionsProvider);
     var target = selected;
-    target ??= sessions.where((s) => s.active).firstOrNull?.jid ??
+    target ??=
+        sessions.where((s) => s.active).firstOrNull?.jid ??
         RelayManager().defaultSessionJid;
     if (target != null && target != _chatJid) {
       _switchSession(target, sessions);
@@ -974,6 +1131,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       _chatJid = jid;
       _currentPage = 1;
       _hasMoreHistory = true;
+      _todos = const [];
       _messages.clear();
       _seenMessageIds.clear();
       if (s != null && s.folder.isNotEmpty) {
@@ -1022,10 +1180,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       _scrollToBottom();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(
-            SnackBar(content: Text(tr('Lỗi gửi: $e', 'Send error: $e'))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tr('Lỗi gửi: $e', 'Send error: $e'))),
+        );
       }
     }
   }
@@ -1035,10 +1192,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Future<void> _pickImage() async {
     try {
       final x = await _picker.pickImage(
-          source: ImageSource.gallery, maxWidth: 1024, imageQuality: 70);
+        source: ImageSource.gallery,
+        maxWidth: 1024,
+        imageQuality: 70,
+      );
       if (x == null) return;
       final bytes = await x.readAsBytes();
-      final ext = x.name.contains('.') ? x.name.split('.').last.toLowerCase() : '';
+      final ext = x.name.contains('.')
+          ? x.name.split('.').last.toLowerCase()
+          : '';
       final mime = switch (ext) {
         'png' => 'image/png',
         'gif' => 'image/gif',
@@ -1046,13 +1208,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         _ => 'image/jpeg',
       };
       if (!mounted) return;
-      setState(() =>
-          _attachments.add('data:$mime;base64,${base64Encode(bytes)}'));
+      setState(
+        () => _attachments.add('data:$mime;base64,${base64Encode(bytes)}'),
+      );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(
-                content: Text(tr('Lỗi chọn ảnh: $e', 'Error picking image: $e'))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(tr('Lỗi chọn ảnh: $e', 'Error picking image: $e')),
+          ),
+        );
       }
     }
   }
@@ -1068,7 +1233,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         },
       );
       if (mounted) setState(() {});
-    } catch (_) {/* mic unavailable */}
+    } catch (_) {
+      /* mic unavailable */
+    }
   }
 
   Future<void> _toggleMic() async {
@@ -1082,12 +1249,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     await _speech.listen(
       // Speech recognition follows the app language.
       listenOptions: stt.SpeechListenOptions(
-          localeId: LanguageService().isVietnamese ? 'vi_VN' : 'en_US'),
+        localeId: LanguageService().isVietnamese ? 'vi_VN' : 'en_US',
+      ),
       onResult: (r) {
         final sep = base.isEmpty || base.endsWith(' ') ? '' : ' ';
         _messageController.text = '$base$sep${r.recognizedWords}';
         _messageController.selection = TextSelection.fromPosition(
-            TextPosition(offset: _messageController.text.length));
+          TextPosition(offset: _messageController.text.length),
+        );
         setState(() {});
       },
     );
@@ -1101,7 +1270,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       setState(() {
         _modelLabel = m.isNotEmpty ? m.first.label : (l.activeId ?? 'Model');
       });
-    } catch (_) {/* model list optional */}
+    } catch (_) {
+      /* model list optional */
+    }
   }
 
   Future<void> _pickModel() async {
@@ -1110,9 +1281,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       list = await _llmApi.list();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(
-                content: Text(tr('Lỗi tải model: $e', 'Error loading models: $e'))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(tr('Lỗi tải model: $e', 'Error loading models: $e')),
+          ),
+        );
       }
       return;
     }
@@ -1122,8 +1295,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       context: context,
       backgroundColor: c.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius:
-            BorderRadius.vertical(top: Radius.circular(AppTokens.rXl)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(AppTokens.rXl),
+        ),
       ),
       builder: (ctx) => SafeArea(
         child: Column(
@@ -1131,26 +1305,36 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           children: [
             const SizedBox(height: 10),
             Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                    color: c.borderStrong,
-                    borderRadius: BorderRadius.circular(2))),
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: c.borderStrong,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
             Padding(
               padding: const EdgeInsets.all(14),
-              child: Row(children: [
-                Icon(Icons.memory, color: c.accent, size: 18),
-                const SizedBox(width: 8),
-                Text(tr('Chọn model', 'Select model'),
+              child: Row(
+                children: [
+                  Icon(Icons.memory, color: c.accent, size: 18),
+                  const SizedBox(width: 8),
+                  Text(
+                    tr('Chọn model', 'Select model'),
                     style: TextStyle(
-                        color: c.textPrimary, fontWeight: FontWeight.w600)),
-              ]),
+                      color: c.textPrimary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
             ),
             if (list.configs.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
-                child: Text(tr('Chưa có cấu hình model', 'No model configured'),
-                    style: TextStyle(color: c.textMuted, fontSize: 13)),
+                child: Text(
+                  tr('Chưa có cấu hình model', 'No model configured'),
+                  style: TextStyle(color: c.textMuted, fontSize: 13),
+                ),
               )
             else
               Flexible(
@@ -1160,15 +1344,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     for (final m in list.configs)
                       ListTile(
                         leading: Icon(
-                            m.id == list.activeId
-                                ? Icons.radio_button_checked
-                                : Icons.radio_button_off,
-                            color: m.id == list.activeId
-                                ? c.accent
-                                : c.textMuted,
-                            size: 18),
-                        title: Text(m.label,
-                            style: TextStyle(color: c.textPrimary)),
+                          m.id == list.activeId
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_off,
+                          color: m.id == list.activeId ? c.accent : c.textMuted,
+                          size: 18,
+                        ),
+                        title: Text(
+                          m.label,
+                          style: TextStyle(color: c.textPrimary),
+                        ),
                         onTap: () => Navigator.pop(ctx, m),
                       ),
                   ],
@@ -1187,9 +1372,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(
-                content: Text(tr('Lỗi đặt model: $e', 'Error setting model: $e'))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(tr('Lỗi đặt model: $e', 'Error setting model: $e')),
+          ),
+        );
       }
     }
   }
@@ -1198,20 +1385,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// own message so the caption, when there is one, reads as the agent's text.
   void _onInboundFile(InboundFile file) {
     if (!mounted) return;
-    Log.d('[Chat] File từ agent: ${file.name} (${file.size} bytes, ${file.mime})');
+    Log.d(
+      '[Chat] File từ agent: ${file.name} (${file.size} bytes, ${file.mime})',
+    );
     setState(() {
-      _messages.add(ChatMessage(
-        file.caption ?? '',
-        false,
-        timestamp: DateTime.now(),
-        role: 'file',
-        interaction: {
-          'name': file.name,
-          'mime': file.mime,
-          'size': file.size,
-          'dataUrl': file.dataUrl,
-        },
-      ));
+      _messages.add(
+        ChatMessage(
+          file.caption ?? '',
+          false,
+          timestamp: DateTime.now(),
+          role: 'file',
+          interaction: {
+            'name': file.name,
+            'mime': file.mime,
+            'size': file.size,
+            'dataUrl': file.dataUrl,
+          },
+        ),
+      );
     });
     _restartBusyWatchdog();
     _scrollToBottom();
@@ -1259,15 +1450,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     InkWell(
                       onTap: () {
                         Clipboard.setData(
-                            ClipboardData(text: (data['dataUrl'] ?? '').toString()));
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                          content: Text(tr('Đã chép dữ liệu tệp',
-                              'File data copied to clipboard')),
-                        ));
+                          ClipboardData(
+                            text: (data['dataUrl'] ?? '').toString(),
+                          ),
+                        );
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              tr(
+                                'Đã chép dữ liệu tệp',
+                                'File data copied to clipboard',
+                              ),
+                            ),
+                          ),
+                        );
                       },
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 10),
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
                         decoration: BoxDecoration(
                           color: c.bubbleAgent,
                           borderRadius: BorderRadius.circular(12),
@@ -1276,21 +1478,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.insert_drive_file_outlined,
-                                color: c.accent, size: 20),
+                            Icon(
+                              Icons.insert_drive_file_outlined,
+                              color: c.accent,
+                              size: 20,
+                            ),
                             const SizedBox(width: 10),
                             Flexible(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Text(name,
-                                      style: TextStyle(
-                                          color: c.textPrimary,
-                                          fontWeight: FontWeight.w500)),
-                                  Text('$mime · ${_formatBytes(size)}',
-                                      style: TextStyle(
-                                          color: c.textMuted, fontSize: 12)),
+                                  Text(
+                                    name,
+                                    style: TextStyle(
+                                      color: c.textPrimary,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                  Text(
+                                    '$mime · ${_formatBytes(size)}',
+                                    style: TextStyle(
+                                      color: c.textMuted,
+                                      fontSize: 12,
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),
@@ -1303,8 +1515,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       padding: const EdgeInsets.only(top: 6),
                       child: MarkdownText(msg.text, color: c.textPrimary),
                     ),
-                  _metaRow(_formatTime(msg.timestamp ?? DateTime.now()),
-                      isUser: false, text: msg.text),
+                  _metaRow(
+                    _formatTime(msg.timestamp ?? DateTime.now()),
+                    isUser: false,
+                    text: msg.text,
+                  ),
                 ],
               ),
             ),
@@ -1343,9 +1558,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // Follow the selected session (drawer / sessions screen) and the daemon's
     // active-session changes.
     ref.listen<String?>(
-        selectedSessionJidProvider, (_, next) => _reconcileSession());
+      selectedSessionJidProvider,
+      (_, next) => _reconcileSession(),
+    );
     ref.listen<List<SessionInfo>>(
-        sessionsProvider, (_, next) => _reconcileSession());
+      sessionsProvider,
+      (_, next) => _reconcileSession(),
+    );
+    // Chat stays mounted behind the other tabs; coming back to it opens at
+    // the newest message, like opening a conversation on desktop.
+    ref.listen<ShellTab>(shellTabProvider, (prev, next) {
+      if (next == ShellTab.chat && prev != ShellTab.chat) {
+        _scrollToBottom(animate: false);
+      }
+    });
     return Scaffold(
       backgroundColor: c.bg,
       appBar: _buildAppBar(),
@@ -1379,23 +1605,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final title = session?.title ?? agentName;
 
     Widget picker(String label, VoidCallback? onTap) => InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(6),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 120),
-                child: Text(label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: c.textMuted, fontSize: 12)),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 120),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: c.textMuted, fontSize: 12),
               ),
-              if (onTap != null)
-                Icon(Icons.expand_more, size: 14, color: c.textMuted),
-            ]),
-          ),
-        );
+            ),
+            if (onTap != null)
+              Icon(Icons.expand_more, size: 14, color: c.textMuted),
+          ],
+        ),
+      ),
+    );
 
     return AppBar(
       backgroundColor: c.bg,
@@ -1404,29 +1635,45 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       leading: IconButton(
         tooltip: tr('Danh sách phiên', 'Sessions'),
         icon: Icon(Icons.segment, color: c.textSecondary),
-        onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const SessionsScreen())),
+        onPressed: () => Navigator.of(
+          context,
+        ).push(MaterialPageRoute(builder: (_) => const SessionsScreen())),
       ),
       title: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                  color: c.textPrimary,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600)),
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            picker(agentName, _agents.length > 1 ? _openAgentPicker : null),
-            Text(' · ', style: TextStyle(color: c.textMuted, fontSize: 12)),
-            picker(_modelLabel, _selectedAgent != null ? _pickModel : null),
-          ]),
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: c.textPrimary,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              picker(agentName, _agents.length > 1 ? _openAgentPicker : null),
+              Text(' · ', style: TextStyle(color: c.textMuted, fontSize: 12)),
+              picker(_modelLabel, _selectedAgent != null ? _pickModel : null),
+            ],
+          ),
         ],
       ),
       centerTitle: true,
       // Reload button
       actions: [
+        if (_todos.isNotEmpty)
+          Center(
+            child: Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: TodoPill(
+                'Todo ${_todos.where((t) => t.phase == TodoPhase.done).length}/${_todos.length}',
+              ),
+            ),
+          ),
         // Only shown once this device has actually received a workbench
         // event: there is no list endpoint, so an empty store means an empty
         // screen, and an always-on button would open one.
@@ -1456,7 +1703,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       top: 10,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 4, vertical: 1),
+                          horizontal: 4,
+                          vertical: 1,
+                        ),
                         decoration: BoxDecoration(
                           color: c.accent,
                           borderRadius: BorderRadius.circular(8),
@@ -1464,9 +1713,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         child: Text(
                           '$unseen',
                           style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 9,
-                              fontWeight: FontWeight.bold),
+                            color: Colors.white,
+                            fontSize: 9,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       ),
                     ),
@@ -1489,7 +1739,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             }
           },
           itemBuilder: (_) => [
-            PopupMenuItem(value: 'reload', child: Text(tr('Tải lại', 'Reload'))),
+            PopupMenuItem(
+              value: 'reload',
+              child: Text(tr('Tải lại', 'Reload')),
+            ),
           ],
         ),
       ],
@@ -1499,8 +1752,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Widget _buildConnectingBanner() {
     final c = context.colors;
     return Container(
-      color: (_loadTimedOut ? AppTokens.danger : AppTokens.cyan)
-          .withValues(alpha: 0.07),
+      color: (_loadTimedOut ? AppTokens.danger : AppTokens.cyan).withValues(
+        alpha: 0.07,
+      ),
       padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 16),
       child: Row(
         children: [
@@ -1574,32 +1828,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.person_outline,
-              color: c.textMuted,
-              size: 48,
-            ),
+            Icon(Icons.person_outline, color: c.textMuted, size: 48),
             const SizedBox(height: 12),
             Text(
-              tr('Không có profile nào được bind với kênh này.',
-                  'No profile is bound to this channel.'),
+              tr(
+                'Không có profile nào được bind với kênh này.',
+                'No profile is bound to this channel.',
+              ),
               style: TextStyle(color: c.textMuted),
             ),
             const SizedBox(height: 6),
             Text(
-              tr('Vào Web UI → Channels → bind profile cho kênh app này',
-                  'Open Web UI → Channels → bind a profile to this app channel'),
+              tr(
+                'Vào Web UI → Channels → bind profile cho kênh app này',
+                'Open Web UI → Channels → bind a profile to this app channel',
+              ),
               style: TextStyle(color: c.textMuted, fontSize: 12),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
             OutlinedButton.icon(
               onPressed: _reloadAgentList,
-              icon: Icon(
-                Icons.refresh,
-                color: c.accent,
-                size: 16,
-              ),
+              icon: Icon(Icons.refresh, color: c.accent, size: 16),
               label: Text(
                 tr('Tải lại', 'Reload'),
                 style: TextStyle(color: c.accent, fontSize: 13),
@@ -1632,7 +1882,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           return Column(
             children: [
               if (i == 0 && _isLoadingMore) _loadingMoreSpinner(),
-              _ToolGroupCard(messages: row),
+              Padding(
+                padding: const EdgeInsets.only(left: 38, top: 2, bottom: 2),
+                child: ToolGroupCard(
+                  steps: [
+                    for (final m in row)
+                      if (m.step != null) m.step!,
+                  ],
+                ),
+              ),
             ],
           );
         }
@@ -1640,7 +1898,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         final msg = row as ChatMessage;
         // History separator after the last history message.
         final flatIdx = _messages.indexOf(msg);
-        final isLastHistory = msg.isHistory &&
+        final isLastHistory =
+            msg.isHistory &&
             (flatIdx + 1 >= _messages.length ||
                 !_messages[flatIdx + 1].isHistory);
 
@@ -1656,13 +1915,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Widget _loadingMoreSpinner() => const Padding(
-        padding: EdgeInsets.symmetric(vertical: 8),
-        child: SizedBox(
-          width: 20,
-          height: 20,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        ),
-      );
+    padding: EdgeInsets.symmetric(vertical: 8),
+    child: SizedBox(
+      width: 20,
+      height: 20,
+      child: CircularProgressIndicator(strokeWidth: 2),
+    ),
+  );
 
   /// Collapse consecutive `role == 'tool'` messages into grouped rows; every
   /// other message stays a standalone row. Mirrors web ChatView aggregation.
@@ -1801,11 +2060,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             if (clean.isNotEmpty)
               Container(
                 margin: const EdgeInsets.only(top: 6),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 9,
+                ),
                 decoration: BoxDecoration(
-                  color: c.bubbleUser
-                      .withValues(alpha: msg.isHistory ? 0.6 : 1.0),
+                  color: c.bubbleUser.withValues(
+                    alpha: msg.isHistory ? 0.6 : 1.0,
+                  ),
                   borderRadius: const BorderRadius.only(
                     topLeft: Radius.circular(16),
                     topRight: Radius.circular(4),
@@ -1814,8 +2076,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   ),
                   border: Border.all(color: c.border),
                 ),
-                child: Text(clean,
-                    style: TextStyle(color: c.textPrimary, fontSize: 14)),
+                child: Text(
+                  clean,
+                  style: TextStyle(color: c.textPrimary, fontSize: 14),
+                ),
               ),
             _metaRow(timeStr, isUser: true, text: clean.isEmpty ? null : clean),
           ],
@@ -1828,20 +2092,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Widget _agentBubble(ChatMessage msg) {
     final c = context.colors;
     final timeStr = _formatTime(msg.timestamp ?? DateTime.now());
-    final parts = _extractReasoning(msg.text);
-    final reasoning = parts.$1;
-    final body = parts.$2;
+    final parts = splitReasoning(msg.text);
+    final reasoning = parts.reasoning;
+    final body = parts.body;
     final textColor = msg.isHistory ? c.textSecondary : c.textPrimary;
 
     // Reasoning-only message → render just the collapsible (web fast-path).
     if (reasoning.isNotEmpty && body.trim().isEmpty) {
       return Padding(
         padding: const EdgeInsets.only(left: 38, top: 2, bottom: 2),
-        child: _ReasoningCollapsible(text: reasoning),
+        child: ThinkLine(text: reasoning, liveTodo: _liveTodoFor(msg)),
       );
     }
 
-    return Padding(
+    final bubble = Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1857,8 +2121,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 9,
+                    ),
                     decoration: BoxDecoration(
                       color: c.bubbleAgent,
                       borderRadius: const BorderRadius.only(
@@ -1871,25 +2137,35 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (reasoning.isNotEmpty) ...[
-                          _ReasoningCollapsible(text: reasoning),
-                          const SizedBox(height: 6),
-                          Divider(color: c.border, height: 1),
-                          const SizedBox(height: 6),
-                        ],
-                        MarkdownText(body, color: textColor),
-                      ],
+                      children: [MarkdownText(body, color: textColor)],
                     ),
                   ),
-                  _metaRow(timeStr,
-                      isUser: false, latency: msg.latency, text: msg.text),
+                  // Copy the answer, not the reasoning around it.
+                  _metaRow(
+                    timeStr,
+                    isUser: false,
+                    latency: msg.latency,
+                    text: body,
+                  ),
                 ],
               ),
             ),
           ),
         ],
       ),
+    );
+    if (reasoning.isEmpty) return bubble;
+    // Reasoning is a line of its own above the reply, as on desktop — never
+    // inside the bubble, where it read as part of the answer.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 38, top: 4),
+          child: ThinkLine(text: reasoning, liveTodo: _liveTodoFor(msg)),
+        ),
+        bubble,
+      ],
     );
   }
 
@@ -1910,31 +2186,40 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ],
       ),
       alignment: Alignment.center,
-      child: const Text('AI',
-          style: TextStyle(
-              color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+      child: const Text(
+        'AI',
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: 10,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
     );
   }
 
   /// Time + latency + copy action row under a bubble (web action row).
-  Widget _metaRow(String timeStr,
-      {required bool isUser, Duration? latency, String? text}) {
+  Widget _metaRow(
+    String timeStr, {
+    required bool isUser,
+    Duration? latency,
+    String? text,
+  }) {
     final c = context.colors;
     return Padding(
       padding: const EdgeInsets.only(top: 3, left: 4, right: 4),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(timeStr,
-              style: TextStyle(color: c.textMuted, fontSize: 10)),
+          Text(timeStr, style: TextStyle(color: c.textMuted, fontSize: 10)),
           if (!isUser && latency != null) ...[
             const SizedBox(width: 6),
             Text(
               '• ${(latency.inMilliseconds / 1000).toStringAsFixed(1)}s',
               style: TextStyle(
-                  color: AppTokens.cyan.withValues(alpha: 0.6),
-                  fontSize: 10,
-                  fontWeight: FontWeight.w500),
+                color: AppTokens.cyan.withValues(alpha: 0.6),
+                fontSize: 10,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ],
           if (text != null && text.isNotEmpty) ...[
@@ -1944,8 +2229,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 Clipboard.setData(ClipboardData(text: text));
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                      content: Text(tr('Đã sao chép', 'Copied')),
-                      duration: const Duration(seconds: 1)),
+                    content: Text(tr('Đã sao chép', 'Copied')),
+                    duration: const Duration(seconds: 1),
+                  ),
                 );
               },
               borderRadius: BorderRadius.circular(4),
@@ -1958,27 +2244,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ],
       ),
     );
-  }
-
-  /// Strip leading `<think>…</think>` / reasoning wrappers (web reasoningBlocks).
-  /// Returns (reasoning, body).
-  (String, String) _extractReasoning(String full) {
-    // Matches a leading reasoning block. Superset of the web regex — also
-    // accepts the full-word `<thinking>` some local models emit.
-    final re = RegExp(
-        r'^\s*<(thinking|think|redacted_reasoning|redacted_thinking)\b[^>]*>([\s\S]*?)<\/(thinking|think|redacted_reasoning|redacted_thinking)>',
-        caseSensitive: false);
-    final parts = <String>[];
-    var rest = full;
-    while (true) {
-      final head = rest.trimLeft();
-      final m = re.firstMatch(head);
-      if (m == null || m.start != 0) break;
-      final inner = (m.group(2) ?? '').trim();
-      if (inner.isNotEmpty) parts.add(inner);
-      rest = head.substring(m.end);
-    }
-    return (parts.join('\n\n'), rest.trimLeft());
   }
 
   Widget _buildTypingIndicator() {
@@ -2017,6 +2282,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (jid.isNotEmpty) WatchStrip(jid: jid),
+        ChatTodoStrip(todos: _todos),
         _buildInputAreaInner(),
       ],
     );
@@ -2025,7 +2291,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Widget _buildInputAreaInner() {
     final c = context.colors;
     final enabled = _selectedAgent != null;
-    final canSend = enabled &&
+    final canSend =
+        enabled &&
         (_messageController.text.trim().isNotEmpty || _attachments.isNotEmpty);
     final iconColor = enabled ? c.textSecondary : c.textMuted;
     return Container(
@@ -2066,8 +2333,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       decoration: InputDecoration(
                         hintText: enabled
                             ? tr('Nhắn tin…', 'Type a message…')
-                            : tr('Chọn profile để bắt đầu',
-                                'Select a profile to start'),
+                            : tr(
+                                'Chọn profile để bắt đầu',
+                                'Select a profile to start',
+                              ),
                         hintStyle: TextStyle(color: c.textMuted),
                         filled: false,
                         border: InputBorder.none,
@@ -2076,7 +2345,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         disabledBorder: InputBorder.none,
                         isCollapsed: true,
                         contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 2, vertical: 10),
+                          horizontal: 2,
+                          vertical: 10,
+                        ),
                       ),
                     ),
                   ),
@@ -2085,12 +2356,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   tooltip: _recording
                       ? tr('Dừng ghi', 'Stop recording')
                       : tr('Nói', 'Speak'),
-                  icon: Icon(_recording ? Icons.stop_circle : Icons.mic_none,
-                      color: _recording
-                          ? AppTokens.danger
-                          : (enabled && _sttAvailable
+                  icon: Icon(
+                    _recording ? Icons.stop_circle : Icons.mic_none,
+                    color: _recording
+                        ? AppTokens.danger
+                        : (enabled && _sttAvailable
                               ? c.textSecondary
-                              : c.textMuted)),
+                              : c.textMuted),
+                  ),
                   onPressed: enabled && _sttAvailable ? _toggleMic : null,
                 ),
                 Padding(
@@ -2104,11 +2377,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         backgroundColor: canSend ? c.accent : c.surfaceAlt,
                         disabledBackgroundColor: c.surfaceAlt,
                       ),
-                      icon: Icon(Icons.arrow_upward,
-                          size: 20,
-                          color: canSend
-                              ? const Color(0xFF0A0A17)
-                              : c.textMuted),
+                      icon: Icon(
+                        Icons.arrow_upward,
+                        size: 20,
+                        color: canSend ? const Color(0xFF0A0A17) : c.textMuted,
+                      ),
                       onPressed: canSend ? _send : null,
                     ),
                   ),
@@ -2137,7 +2410,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ClipRRect(
                 borderRadius: BorderRadius.circular(8),
                 child: bytes != null
-                    ? Image.memory(bytes, width: 56, height: 56, fit: BoxFit.cover)
+                    ? Image.memory(
+                        bytes,
+                        width: 56,
+                        height: 56,
+                        fit: BoxFit.cover,
+                      )
                     : Container(width: 56, height: 56, color: c.surface),
               ),
               Positioned(
@@ -2148,8 +2426,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   child: Container(
                     padding: const EdgeInsets.all(2),
                     decoration: const BoxDecoration(
-                        color: Colors.black54, shape: BoxShape.circle),
-                    child: const Icon(Icons.close, size: 13, color: Colors.white),
+                      color: Colors.black54,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.close,
+                      size: 13,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
               ),
@@ -2165,11 +2449,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Icon(
-          Icons.wifi_off_rounded,
-          color: AppTokens.warning,
-          size: 48,
-        ),
+        const Icon(Icons.wifi_off_rounded, color: AppTokens.warning, size: 48),
         const SizedBox(height: 16),
         Text(
           _statusText,
@@ -2184,9 +2464,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             tr('Thử lại', 'Retry'),
             style: TextStyle(color: c.accent),
           ),
-          style: OutlinedButton.styleFrom(
-            side: BorderSide(color: c.accent),
-          ),
+          style: OutlinedButton.styleFrom(side: BorderSide(color: c.accent)),
         ),
       ],
     );
@@ -2210,262 +2488,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 }
 
-// ─── Tool group card (web ToolGroupCard "Đã dùng công cụ ×N") ─────────────────
-
-/// Vietnamese human verb for a tool name, used in the collapsed summary.
-String _toolVerb(String raw) {
-  final n = raw.contains('__') ? raw.split('__').last : raw;
-  switch (n) {
-    case 'Read':
-      return tr('Đọc tệp', 'Read file');
-    case 'Write':
-      return tr('Tạo tệp', 'Create file');
-    case 'Edit':
-    case 'NotebookEdit':
-      return tr('Sửa tệp', 'Edit file');
-    case 'Bash':
-      return tr('Chạy lệnh', 'Run command');
-    case 'Glob':
-      return tr('Tìm tệp', 'Find files');
-    case 'Grep':
-      return tr('Tìm nội dung', 'Search content');
-    case 'WebFetch':
-      return tr('Tải URL', 'Fetch URL');
-    case 'Task':
-      return tr('Gọi subagent', 'Call subagent');
-    case 'Skill':
-      return tr('Dùng skill', 'Use skill');
-  }
-  if (raw.startsWith('mcp__browser__')) {
-    return tr('Thao tác trình duyệt', 'Browser action');
-  }
-  if (raw.startsWith('mcp__memory__')) return tr('Tra trí nhớ', 'Memory lookup');
-  if (raw.startsWith('mcp__wiki__')) return tr('Thao tác wiki', 'Wiki action');
-  if (raw.startsWith('mcp__')) return n.replaceAll('_', ' ');
-  return n;
-}
-
-/// The one line that says what a step was *for*: the model's own description
-/// when the tool takes one, else the tool's verb. Never an invented sentence.
-String _stepHeadline(ChatMessage m) {
-  final own = (m.toolDescription ?? '').trim();
-  if (own.isNotEmpty) return own;
-  // No description of its own, so compose one line from what the tool is and
-  // what it acted on. The relay forwards `summary` as the title here, so it is
-  // the only target available; it is shown as-is rather than expanded.
-  final verb = _toolVerb(m.toolName ?? 'tool');
-  final target = (m.toolSummary ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
-  if (target.isEmpty || target == verb) return verb;
-  return '$verb · $target';
-}
-
-class _ToolGroupCard extends StatefulWidget {
-  final List<ChatMessage> messages;
-  const _ToolGroupCard({required this.messages});
-
-  @override
-  State<_ToolGroupCard> createState() => _ToolGroupCardState();
-}
-
-class _ToolGroupCardState extends State<_ToolGroupCard> {
-  bool _expanded = false;
-
-  /// One step needs no count; several do, and the first step's headline is
-  /// still the most informative thing available before anyone expands.
-  String _summary() {
-    final n = widget.messages.length;
-    final first = widget.messages.first;
-    if (n == 1) return _stepHeadline(first);
-    final count = tr('$n bước', '$n steps');
-    // A composed label adds nothing to the count; only a sentence the model
-    // wrote is worth previewing.
-    if ((first.toolDescription ?? '').trim().isEmpty) return count;
-    return '$count · ${_stepHeadline(first)}';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final anyError = widget.messages.any((m) => !m.toolOk);
-    final color = anyError ? AppTokens.danger : c.textSecondary;
-    return Padding(
-      padding: const EdgeInsets.only(left: 38, top: 2, bottom: 2),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          InkWell(
-            onTap: () => setState(() => _expanded = !_expanded),
-            borderRadius: BorderRadius.circular(6),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                      anyError
-                          ? Icons.cancel
-                          : Icons.check_circle,
-                      size: 13,
-                      color: anyError ? AppTokens.danger : AppTokens.success),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(_summary(),
-                        style: TextStyle(color: color, fontSize: 13)),
-                  ),
-                  const SizedBox(width: 6),
-                  Icon(_expanded ? Icons.expand_more : Icons.chevron_right,
-                      size: 16, color: c.textMuted),
-                ],
-              ),
-            ),
-          ),
-          if (_expanded)
-            Container(
-              margin: const EdgeInsets.only(left: 6, top: 2),
-              padding: const EdgeInsets.only(left: 12),
-              decoration: BoxDecoration(
-                border: Border(
-                    left: BorderSide(color: c.border, width: 2)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (var i = 0; i < widget.messages.length; i++)
-                    _channelStepRow(context, widget.messages[i], i + 1),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// One step row: a number, what the step was for, and the tool's own verb and
-/// summary underneath. The relay does not forward tool `content`, so there is
-/// no command body to open here — unlike web and desktop.
-Widget _channelStepRow(BuildContext context, ChatMessage m, int index) {
-  final c = context.colors;
-  return Padding(
-    padding: const EdgeInsets.symmetric(vertical: 3),
-    child: Row(
-      children: [
-        Container(
-          width: 17,
-          height: 17,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border:
-                Border.all(color: m.toolOk ? c.border : AppTokens.danger),
-          ),
-          child: Text('$index',
-              style: TextStyle(
-                  fontSize: 10,
-                  color: m.toolOk ? c.textMuted : AppTokens.danger)),
-        ),
-        const SizedBox(width: 8),
-        // One line, as on web and desktop. The relay does not forward tool
-        // `content`, so there is no body to open here either way.
-        Expanded(
-          child: Text(_stepHeadline(m),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: c.textSecondary, fontSize: 12)),
-        ),
-        if (!m.toolOk)
-          const Icon(Icons.error_outline, size: 13, color: AppTokens.danger),
-      ],
-    ),
-  );
-}
-
-// ─── Reasoning collapsible (web ReasoningCollapsible) ─────────────────────────
-
-class _ReasoningCollapsible extends StatefulWidget {
-  final String text;
-  const _ReasoningCollapsible({required this.text});
-
-  @override
-  State<_ReasoningCollapsible> createState() => _ReasoningCollapsibleState();
-}
-
-class _ReasoningCollapsibleState extends State<_ReasoningCollapsible> {
-  bool _expanded = false;
-
-  String get _preview {
-    final flat = widget.text.replaceAll(RegExp(r'\s+'), ' ').trim();
-    return flat.length > 90 ? '${flat.substring(0, 90)}…' : flat;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        InkWell(
-          onTap: () => setState(() => _expanded = !_expanded),
-          borderRadius: BorderRadius.circular(6),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 3),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Padding(
-                  padding: EdgeInsets.only(top: 1),
-                  child: Icon(Icons.lightbulb_outline,
-                      size: 13, color: AppTokens.warning),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text.rich(
-                    TextSpan(children: [
-                      TextSpan(
-                        text: tr('Suy luận  ', 'Reasoning  '),
-                        style: TextStyle(
-                            color: c.textSecondary,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600),
-                      ),
-                      if (!_expanded)
-                        TextSpan(
-                          text: _preview,
-                          style: TextStyle(
-                              color: c.textMuted,
-                              fontSize: 12,
-                              fontStyle: FontStyle.italic),
-                        ),
-                    ]),
-                    maxLines: _expanded ? null : 1,
-                    overflow: _expanded
-                        ? TextOverflow.clip
-                        : TextOverflow.ellipsis,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Icon(_expanded ? Icons.expand_more : Icons.chevron_right,
-                    size: 15, color: c.textMuted),
-              ],
-            ),
-          ),
-        ),
-        if (_expanded)
-          Container(
-            margin: const EdgeInsets.only(top: 4, left: 4),
-            padding: const EdgeInsets.only(left: 10),
-            decoration: BoxDecoration(
-              border: Border(
-                  left: BorderSide(color: c.border, width: 2)),
-            ),
-            child:
-                MarkdownText(widget.text, color: c.textSecondary, fontSize: 12),
-          ),
-      ],
-    );
-  }
-}
-
 // ─── Typing dots (web bouncing dots) ──────────────────────────────────────────
 
 class _TypingDots extends StatefulWidget {
@@ -2478,8 +2500,9 @@ class _TypingDots extends StatefulWidget {
 class _TypingDotsState extends State<_TypingDots>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 1000))
-    ..repeat();
+    vsync: this,
+    duration: const Duration(milliseconds: 1000),
+  )..repeat();
 
   @override
   void dispose() {

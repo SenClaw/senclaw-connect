@@ -1,11 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
-import 'dart:convert';
-import 'package:http/http.dart' as http;
 import 'main_shell.dart';
 import '../services/connect_qr.dart';
+import '../services/pairing_link.dart';
 import '../services/language_service.dart';
-import '../services/config_service.dart';
 import '../theme/tokens.dart';
 
 class PairingScreen extends StatefulWidget {
@@ -17,7 +15,6 @@ class PairingScreen extends StatefulWidget {
 
 class _PairingScreenState extends State<PairingScreen>
     with SingleTickerProviderStateMixin {
-  final _config = ConfigService();
   final MobileScannerController controller = MobileScannerController();
   late AnimationController _animationController;
   bool _isProcessing = false;
@@ -208,90 +205,18 @@ class _PairingScreenState extends State<PairingScreen>
   }
 
   Future<void> _handleScan(String code) async {
-    try {
-      final uri = Uri.parse(code);
-      final qrHub = uri.queryParameters['hub'];
-      final cid = uri.queryParameters['cid'];
-      final key = uri.queryParameters['key'];
-      final token = uri.queryParameters['token'];
-
-      debugPrint('--- QR Scan Data ---');
-      debugPrint('Hub: $qrHub');
-      debugPrint('CID: $cid');
-      debugPrint('Key String: $key');
-      if (key != null) {
-        final decoded = base64.decode(key);
-        debugPrint('Decoded Key Length: ${decoded.length} bytes');
-      }
-      debugPrint('Token: $token');
-      debugPrint('-------------------');
-
-      // Prefer manually configured hub URL from welcome settings.
-      // Fall back to QR hub only when settings value is empty.
-      final savedHub = (await _config.hubUrl)?.trim();
-      final hub = (savedHub != null && savedHub.isNotEmpty) ? savedHub : qrHub;
-
-      if (hub != null && cid != null && key != null && token != null) {
-        try {
-          final response = await http.post(
-            Uri.parse(
-              '${hub.endsWith('/') ? hub.substring(0, hub.length - 1) : hub}/v1/channels/verify',
-            ),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'channel_id': cid, 'access_token': token}),
-          );
-
-          if (response.statusCode == 200) {
-            final data = jsonDecode(response.body);
-            if (data['valid'] == true) {
-              await _config.savePairingData(
-                hubUrl: hub,
-                relayUrl: hub,
-                channelId: cid,
-                encryptionKey: key,
-                accessToken: token,
-              );
-
-              if (!mounted) return;
-              Navigator.pushAndRemoveUntil(
-                context,
-                MaterialPageRoute(builder: (context) => const MainShell()),
-                (route) => false,
-              );
-              return;
-            } else {
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Verification failed: Invalid token'),
-                  ),
-                );
-              }
-            }
-          } else {
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Failed to verify channel with Hub'),
-                ),
-              );
-            }
-          }
-        } catch (e) {
-          if (mounted) {
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(SnackBar(content: Text('Connection error: $e')));
-          }
-        }
-
-        setState(() => _isProcessing = false);
-      } else {
-        setState(() => _isProcessing = false);
-      }
-    } catch (e) {
-      setState(() => _isProcessing = false);
+    final error = await verifyAndSavePairing(code);
+    if (!mounted) return;
+    if (error == null) {
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (context) => const MainShell()),
+        (route) => false,
+      );
+      return;
     }
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+    setState(() => _isProcessing = false);
   }
 }
 

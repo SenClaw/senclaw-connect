@@ -8,6 +8,7 @@ import '../../core/shell_tab.dart';
 import '../../models/session_model.dart';
 import '../../models/space_models.dart';
 import '../../services/chat_api.dart';
+import '../../services/config_service.dart';
 import '../../services/language_service.dart';
 import '../../services/pending_interactions.dart';
 import '../../services/sessions_provider.dart';
@@ -16,6 +17,7 @@ import '../../theme/tokens.dart';
 import '../../util/format.dart';
 import '../../widgets/interaction_cards.dart';
 import '../../widgets/ui/sc_widgets.dart';
+import '../other_chat_screen.dart';
 import '../sessions_screen.dart';
 
 /// "Trang chủ" tab: what needs the user (open permission / question
@@ -31,6 +33,7 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   Map<String, String> _states = const {};
   List<SpaceEvent> _today = const [];
+  List<SpaceSchedule> _todaySchedules = const [];
   bool _todayLoaded = false;
   bool _todayFailed = false;
 
@@ -73,13 +76,43 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (mounted) setState(() => _todayLoaded = true);
     }
 
-    await Future.wait([states(), today()]);
+    // Schedules whose next run falls today share the "Hôm nay" list.
+    Future<void> schedules() async {
+      try {
+        final folder = await ConfigService().selectedAgentFolder;
+        if (folder == null || folder.isEmpty) return;
+        final all = await SpaceApi().listSchedules(folder);
+        final due = all.where((x) {
+          final t = DateTime.tryParse(x.nextRun ?? '')?.toLocal();
+          return x.isActive && t != null && !t.isBefore(start) && t.isBefore(end);
+        }).toList();
+        if (mounted) setState(() => _todaySchedules = due);
+      } catch (_) {}
+    }
+
+    await Future.wait([states(), today(), schedules()]);
   }
 
   void _openSession(SessionInfo s) {
     ref.read(sessionsProvider.notifier).select(s.jid, folder: s.folder);
     ref.read(selectedSessionJidProvider.notifier).state = s.jid;
     ref.read(shellTabProvider.notifier).state = ShellTab.chat;
+  }
+
+  /// A schedule's runs land in a chat of its own; open that conversation,
+  /// as a chat, rather than the Automations tab.
+  void _openScheduleChat(SpaceSchedule x) {
+    final jid = scheduleChatJid(x);
+    if (jid == null) return _goTo(ShellTab.automations);
+    final s = SessionInfo(
+      jid: jid,
+      name: x.label.isNotEmpty ? x.label : x.prompt,
+      folder: x.groupFolder,
+      readOnly: true,
+      source: 'schedule',
+    );
+    Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => OtherChatScreen(session: s)));
   }
 
   void _goTo(ShellTab t) => ref.read(shellTabProvider.notifier).state = t;
@@ -94,7 +127,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     ref.listen<bool>(daemonReadyProvider, (prev, next) {
       if (next && prev != true) _load();
     });
-    final sessions = [...ref.watch(sessionsProvider)]
+    // Earlier pairings' chats are history, not something to resume here.
+    final sessions = [...ref.watch(sessionsProvider).where((s) => !s.readOnly)]
       ..sort((a, b) => (b.lastActivity ?? 0).compareTo(a.lastActivity ?? 0));
     bool busy(SessionInfo s) => (_states[s.jid] ?? '') == 'processing';
     final running = sessions.where(busy).toList();
@@ -196,7 +230,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   const SizedBox(width: 6),
                   Text(
                     connected
-                        ? tr('Đã kết nối qua relay', 'Connected via relay')
+                        ? tr('SenClaw · qua relay', 'SenClaw · via relay')
                         : tr('Mất kết nối', 'Disconnected'),
                     style: TextStyle(color: c.textMuted, fontSize: 12),
                   ),
@@ -380,35 +414,68 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ),
       );
     }
-    if (_today.isEmpty) {
+    final rows = <(int, Widget)>[
+      for (final e in _today)
+        (
+          e.allDay ? -1 : e.startAt,
+          _todayRow(c,
+              time: e.allDay
+                  ? tr('Cả ngày', 'All day')
+                  : hourMinute(DateTime.fromMillisecondsSinceEpoch(e.startAt)),
+              title: e.title,
+              kind: tr('Lịch', 'Calendar'),
+              onTap: () => _goTo(ShellTab.space)),
+        ),
+      for (final x in _todaySchedules)
+        if (DateTime.tryParse(x.nextRun ?? '')?.toLocal() case final t?)
+          (
+            t.millisecondsSinceEpoch,
+            _todayRow(c,
+                time: hourMinute(t),
+                title: x.label.isNotEmpty ? x.label : x.prompt,
+                kind: tr('Lịch trình', 'Schedule'),
+                onTap: () => _openScheduleChat(x)),
+          ),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    if (rows.isEmpty) {
       return _emptyLine(
         c,
-        tr('Không có sự kiện nào hôm nay', 'Nothing on the calendar today'),
+        tr('Không có gì trong hôm nay', 'Nothing scheduled today'),
       );
     }
-    String hm(int ms) {
-      final d = DateTime.fromMillisecondsSinceEpoch(ms);
-      return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
-    }
-
-    return ScListGroup(
-      children: [
-        for (final e in _today)
-          ScRow(
-            leading: SizedBox(
-              width: 44,
-              child: Text(
-                e.allDay ? tr('Cả ngày', 'All day') : hm(e.startAt),
-                style: scMono(size: 12, color: c.accent),
-              ),
-            ),
-            title: e.title,
-            subtitle: e.location,
-            onTap: () => _goTo(ShellTab.space),
-          ),
-      ],
-    );
+    return ScListGroup(children: [for (final r in rows) r.$2]);
   }
+
+  Widget _todayRow(
+    AppColors c, {
+    required String time,
+    required String title,
+    required String kind,
+    required VoidCallback onTap,
+  }) =>
+      InkWell(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 52),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Row(children: [
+              SizedBox(
+                width: 56,
+                child: Text(time, style: scMono(size: 12, color: c.accent)),
+              ),
+              Expanded(
+                child: Text(title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: c.textPrimary)),
+              ),
+              const SizedBox(width: 8),
+              ScPill(kind),
+            ]),
+          ),
+        ),
+      );
 
   Widget _emptyLine(AppColors c, String text) => Container(
     padding: const EdgeInsets.symmetric(vertical: 18),

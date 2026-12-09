@@ -382,7 +382,7 @@ class _RevisionSheetState extends State<_RevisionSheet> {
             style: TextStyle(
               color: c.textMuted,
               fontSize: 11,
-              fontFamily: 'monospace',
+              fontFamily: AppTokens.fontMono,
             ),
           ),
           if (r.shadows != null) ...[
@@ -565,7 +565,7 @@ class _DiffView extends StatelessWidget {
           fontWeight: weight,
           fontSize: 12,
           height: 1.5,
-          fontFamily: 'monospace',
+          fontFamily: AppTokens.fontMono,
         ),
       ),
     );

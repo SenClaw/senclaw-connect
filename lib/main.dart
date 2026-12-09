@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,6 +13,7 @@ import 'theme/theme_mode_provider.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  _registerFontLicenses();
   await LanguageService().init();
   final prefs = await SharedPreferences.getInstance();
   runApp(
@@ -19,6 +22,20 @@ void main() async {
       child: const SenClawApp(),
     ),
   );
+}
+
+/// The bundled fonts are OFL: their license ships in the app and shows on the
+/// licenses page.
+void _registerFontLicenses() {
+  LicenseRegistry.addLicense(() async* {
+    for (final (pkg, file) in const [
+      ('Be Vietnam Pro', 'OFL-BeVietnamPro.txt'),
+      ('JetBrains Mono', 'OFL-JetBrainsMono.txt'),
+    ]) {
+      yield LicenseEntryWithLineBreaks(
+          [pkg], await rootBundle.loadString('assets/fonts/$file'));
+    }
+  });
 }
 
 class SenClawApp extends ConsumerWidget {
@@ -31,7 +48,7 @@ class SenClawApp extends ConsumerWidget {
       listenable: LanguageService(),
       builder: (context, _) {
         return MaterialApp(
-          title: 'SenClaw Connect',
+          title: 'SenClaw',
           debugShowCheckedModeBanner: false,
           locale: LanguageService().currentLocale,
           theme: AppTheme.light(),

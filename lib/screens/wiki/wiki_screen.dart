@@ -371,7 +371,7 @@ class _WikiTreeTabState extends State<_WikiTreeTab>
             style: TextStyle(color: c.textPrimary)),
         content: TextField(
           controller: pathCtrl,
-          style: TextStyle(color: c.textPrimary, fontFamily: 'monospace'),
+          style: TextStyle(color: c.textPrimary, fontFamily: AppTokens.fontMono),
           decoration: InputDecoration(
             labelText: tr('Đường dẫn (vd: notes/ghi-chu.md)',
                 'Path (e.g. notes/my-note.md)'),
@@ -419,7 +419,7 @@ class _WikiTreeTabState extends State<_WikiTreeTab>
             style: TextStyle(color: col.textPrimary)),
         content: TextField(
           controller: ctrl,
-          style: TextStyle(color: col.textPrimary, fontFamily: 'monospace'),
+          style: TextStyle(color: col.textPrimary, fontFamily: AppTokens.fontMono),
           decoration: InputDecoration(
             labelText:
                 tr('Tên thư mục (kebab-case)', 'Folder name (kebab-case)'),
@@ -502,14 +502,11 @@ class _WikiTreeTabState extends State<_WikiTreeTab>
             foregroundColor: c.accent,
             child: const Icon(Icons.create_new_folder_outlined),
           ),
-          const SizedBox(height: 10),
-          FloatingActionButton(
-            heroTag: 'wiki-doc',
-            onPressed: _newDoc,
-            backgroundColor: c.accent,
-            foregroundColor: const Color(0xFF0A0A17),
-            child: const Icon(Icons.note_add),
-          ),
+          ...switch (hubCreateFab(context,
+              onPressed: _newDoc, icon: Icons.note_add, heroTag: 'wiki-doc')) {
+            final fab? => [const SizedBox(height: 10), fab],
+            null => const <Widget>[],
+          },
         ],
       ),
       body: _buildBody(),
@@ -722,7 +719,7 @@ class _WikiSearchTabState extends State<_WikiSearchTab>
                     style: TextStyle(
                         color: c.textMuted,
                         fontSize: 11,
-                        fontFamily: 'monospace')),
+                        fontFamily: AppTokens.fontMono)),
               ],
             ),
             onTap: () => widget.onOpen(r.path),
@@ -882,7 +879,7 @@ class _WikiDocScreenState extends State<WikiDocScreen> {
           expands: true,
           textAlignVertical: TextAlignVertical.top,
           style: TextStyle(
-              color: col.textPrimary, fontFamily: 'monospace', fontSize: 13),
+              color: col.textPrimary, fontFamily: AppTokens.fontMono, fontSize: 13),
           decoration: InputDecoration(
             border: InputBorder.none,
             hintText: tr('Nội dung markdown…', 'Markdown content…'),
@@ -898,7 +895,7 @@ class _WikiDocScreenState extends State<WikiDocScreen> {
             style: TextStyle(
                 color: col.textMuted,
                 fontSize: 11,
-                fontFamily: 'monospace')),
+                fontFamily: AppTokens.fontMono)),
         if (d.frontmatter.tags.isNotEmpty) ...[
           const SizedBox(height: 8),
           Wrap(
@@ -948,7 +945,7 @@ class _WikiDocScreenState extends State<WikiDocScreen> {
                         style: const TextStyle(
                             color: AppTokens.cyan,
                             fontSize: 11,
-                            fontFamily: 'monospace')),
+                            fontFamily: AppTokens.fontMono)),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
